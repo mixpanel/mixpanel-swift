@@ -98,7 +98,8 @@ def fetch(spec, out_dir, seen)
       abort("Could not download #{name}.podspec at tag #{tag}")
     path = File.join(out_dir, "#{name}.podspec")
     File.write(path, body)
-    warn "#{name} #{requirement}: not on trunk, using #{version} from #{repo} tag #{tag}"
+    reason = ENV['MIXPANEL_PODS_FROM_GIT'] == '1' ? 'MIXPANEL_PODS_FROM_GIT=1' : 'not on trunk'
+    warn "#{name} #{requirement}: #{reason}, using #{version} from #{repo} tag #{tag}"
 
     fetch(load_spec(path), out_dir, seen)
   end

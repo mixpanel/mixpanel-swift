@@ -17,7 +17,7 @@
     <a title="MixpanelOptions Class Reference"></a>
     <header>
       <div class="content-wrapper">
-        <p><a href="../index.html">Mixpanel 7.1.1 Docs</a> (73% documented)</p>
+        <p><a href="../index.html">Mixpanel 7.2.0 Docs</a> (74% documented)</p>
         <p class="header-right"><a href="https://github.com/mixpanel/mixpanel-swift"><img src="../img/gh.png" alt="GitHub"/>View on GitHub</a></p>
         <div class="header-right">
           <form role="search" action="../search.json">
@@ -198,6 +198,9 @@
           <li class="nav-group-name">
             <a href="../Typealiases.html">Type Aliases</a>
             <ul class="nav-group-tasks">
+              <li class="nav-group-task">
+                <a href="../Typealiases.html#/s:8Mixpanel0A8Identitya">MixpanelIdentity</a>
+              </li>
               <li class="nav-group-task">
                 <a href="../Typealiases.html#/s:8Mixpanel10Propertiesa">Properties</a>
               </li>
@@ -542,7 +545,8 @@ overhead).</p>
 Matching is <strong>exact and case-sensitive</strong>.</p>
 
 <p>Keys in <code><a href="../Classes/MixpanelOptions.html#/s:8Mixpanel0A7OptionsC20reservedPropertyKeysShySSGvpZ">reservedPropertyKeys</a></code> are never stripped, even if listed —
-they are required for ingestion and identity resolution.</p>
+they are required for ingestion and identity resolution. Neither is <code>$company_id</code> when
+<code><a href="../Classes/MixpanelOptions.html#/s:8Mixpanel0A7OptionsC18hierarchicalGroupsSbvp">hierarchicalGroups</a></code> is enabled.</p>
 
 <p><strong>Scope:</strong></p>
 
@@ -787,9 +791,57 @@ automatic capture takes place there.</p>
                 <li class="item">
                   <div>
                     <code>
-                    <a name="/s:8Mixpanel0A7OptionsC5token13flushInterval12instanceName20trackAutomaticEvents23optOutTrackingByDefault19useUniqueDistinctId15superProperties9serverURL17proxyServerConfig0P15GzipCompression19featureFlagsEnabled19featureFlagsContext06deviceS8Provider011featureFlagB007excludeU0011autocaptureB0ACSS_SdSSSgS3bSDySSAA0A4Type_pGSgAtA05ProxyyZ0VSgS2bSDySSypGATycSgAA011FeatureFlagB0VSgShySSGAA011AutocaptureB0VSgtcfc"></a>
-                    <a name="//apple_ref/swift/Method/init(token:flushInterval:instanceName:trackAutomaticEvents:optOutTrackingByDefault:useUniqueDistinctId:superProperties:serverURL:proxyServerConfig:useGzipCompression:featureFlagsEnabled:featureFlagsContext:deviceIdProvider:featureFlagOptions:excludeProperties:autocaptureOptions:)" class="dashAnchor"></a>
-                    <a class="token" href="#/s:8Mixpanel0A7OptionsC5token13flushInterval12instanceName20trackAutomaticEvents23optOutTrackingByDefault19useUniqueDistinctId15superProperties9serverURL17proxyServerConfig0P15GzipCompression19featureFlagsEnabled19featureFlagsContext06deviceS8Provider011featureFlagB007excludeU0011autocaptureB0ACSS_SdSSSgS3bSDySSAA0A4Type_pGSgAtA05ProxyyZ0VSgS2bSDySSypGATycSgAA011FeatureFlagB0VSgShySSGAA011AutocaptureB0VSgtcfc">init(token:<wbr>flushInterval:<wbr>instanceName:<wbr>trackAutomaticEvents:<wbr>optOutTrackingByDefault:<wbr>useUniqueDistinctId:<wbr>superProperties:<wbr>serverURL:<wbr>proxyServerConfig:<wbr>useGzipCompression:<wbr>featureFlagsEnabled:<wbr>featureFlagsContext:<wbr>deviceIdProvider:<wbr>featureFlagOptions:<wbr>excludeProperties:<wbr>autocaptureOptions:<wbr>)</a>
+                    <a name="/s:8Mixpanel0A7OptionsC18hierarchicalGroupsSbvp"></a>
+                    <a name="//apple_ref/swift/Property/hierarchicalGroups" class="dashAnchor"></a>
+                    <a class="token" href="#/s:8Mixpanel0A7OptionsC18hierarchicalGroupsSbvp">hierarchicalGroups</a>
+                    </code>
+                  </div>
+                  <div class="height-container">
+                    <div class="pointer-container"></div>
+                    <section class="section">
+                      <div class="pointer"></div>
+                      <div class="abstract">
+                        <p>Tracks for a project that uses hierarchical groups. Set this to match the project from the
+first launch; it is not meant to be changed for an existing install. Defaults to <code>false</code>,
+which behaves exactly as before.</p>
+
+<p>On a hierarchical groups project Mixpanel builds the user&rsquo;s distinct id from <code>$company_id</code>
+and <code>$user_id</code>, so the company is part of the user&rsquo;s identity. When enabled:</p>
+
+<ul>
+<li>Identify with <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC8identify8identity10completiony0A11SwiftCommon0A8IdentityV_yycSgtF">identify(identity:completion:)</a></code>. Every event then
+carries <code>$company_id</code> beside <code>$user_id</code> and <code>$device_id</code>.</li>
+<li><code><a href="../Classes/People.html">People</a></code> updates are sent to <code>/groups</code> as the <code>$user_id</code> group profile within the
+company. <code>/groups</code> has no <code>$add</code>, <code>$append</code> or <code>$merge</code>, so increment, append, merge and
+trackCharge are dropped with an error log.</li>
+<li><code><a href="../Classes/Group.html">Group</a></code> updates carry the current <code>$company_id</code>, and are dropped until a company is
+known.</li>
+</ul>
+
+<p><strong>Example:</strong></p>
+<pre class="highlight swift"><code><span class="k">let</span> <span class="nv">options</span> <span class="o">=</span> <span class="kt">MixpanelOptions</span><span class="p">(</span><span class="nv">token</span><span class="p">:</span> <span class="s">"YOUR_TOKEN"</span><span class="p">,</span> <span class="nv">hierarchicalGroups</span><span class="p">:</span> <span class="kc">true</span><span class="p">)</span>
+<span class="k">let</span> <span class="nv">mixpanel</span> <span class="o">=</span> <span class="kt">Mixpanel</span><span class="o">.</span><span class="nf">initialize</span><span class="p">(</span><span class="nv">options</span><span class="p">:</span> <span class="n">options</span><span class="p">)</span>
+<span class="n">mixpanel</span><span class="o">.</span><span class="nf">identify</span><span class="p">(</span><span class="nv">identity</span><span class="p">:</span> <span class="kt">MixpanelIdentity</span><span class="p">(</span><span class="nv">userId</span><span class="p">:</span> <span class="s">"user_123"</span><span class="p">,</span> <span class="nv">companyId</span><span class="p">:</span> <span class="s">"acme"</span><span class="p">))</span>
+</code></pre>
+
+                      </div>
+                      <div class="declaration">
+                        <h4>Declaration</h4>
+                        <div class="language">
+                          <p class="aside-title">Swift</p>
+                          <pre class="highlight swift"><code><span class="kd">public</span> <span class="k">let</span> <span class="nv">hierarchicalGroups</span><span class="p">:</span> <span class="kt">Bool</span></code></pre>
+
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                </li>
+                <li class="item">
+                  <div>
+                    <code>
+                    <a name="/s:8Mixpanel0A7OptionsC5token13flushInterval12instanceName20trackAutomaticEvents23optOutTrackingByDefault19useUniqueDistinctId15superProperties9serverURL17proxyServerConfig0P15GzipCompression19featureFlagsEnabled19featureFlagsContext06deviceS8Provider011featureFlagB007excludeU0011autocaptureB018hierarchicalGroupsACSS_SdSSSgS3bSDySSAA0A4Type_pGSgAuA05ProxyyZ0VSgS2bSDySSypGAUycSgAA011FeatureFlagB0VSgShySSGAA011AutocaptureB0VSgSbtcfc"></a>
+                    <a name="//apple_ref/swift/Method/init(token:flushInterval:instanceName:trackAutomaticEvents:optOutTrackingByDefault:useUniqueDistinctId:superProperties:serverURL:proxyServerConfig:useGzipCompression:featureFlagsEnabled:featureFlagsContext:deviceIdProvider:featureFlagOptions:excludeProperties:autocaptureOptions:hierarchicalGroups:)" class="dashAnchor"></a>
+                    <a class="token" href="#/s:8Mixpanel0A7OptionsC5token13flushInterval12instanceName20trackAutomaticEvents23optOutTrackingByDefault19useUniqueDistinctId15superProperties9serverURL17proxyServerConfig0P15GzipCompression19featureFlagsEnabled19featureFlagsContext06deviceS8Provider011featureFlagB007excludeU0011autocaptureB018hierarchicalGroupsACSS_SdSSSgS3bSDySSAA0A4Type_pGSgAuA05ProxyyZ0VSgS2bSDySSypGAUycSgAA011FeatureFlagB0VSgShySSGAA011AutocaptureB0VSgSbtcfc">init(token:<wbr>flushInterval:<wbr>instanceName:<wbr>trackAutomaticEvents:<wbr>optOutTrackingByDefault:<wbr>useUniqueDistinctId:<wbr>superProperties:<wbr>serverURL:<wbr>proxyServerConfig:<wbr>useGzipCompression:<wbr>featureFlagsEnabled:<wbr>featureFlagsContext:<wbr>deviceIdProvider:<wbr>featureFlagOptions:<wbr>excludeProperties:<wbr>autocaptureOptions:<wbr>hierarchicalGroups:<wbr>)</a>
                     </code>
                   </div>
                   <div class="height-container">
@@ -820,7 +872,8 @@ automatic capture takes place there.</p>
     <span class="nv">deviceIdProvider</span><span class="p">:</span> <span class="p">(()</span> <span class="o">-&gt;</span> <span class="kt">String</span><span class="p">?)?</span> <span class="o">=</span> <span class="kc">nil</span><span class="p">,</span>
     <span class="nv">featureFlagOptions</span><span class="p">:</span> <span class="kt"><a href="../Structs/FeatureFlagOptions.html">FeatureFlagOptions</a></span><span class="p">?</span> <span class="o">=</span> <span class="kc">nil</span><span class="p">,</span>
     <span class="nv">excludeProperties</span><span class="p">:</span> <span class="kt">Set</span><span class="o">&lt;</span><span class="kt">String</span><span class="o">&gt;</span> <span class="o">=</span> <span class="p">[],</span>
-    <span class="nv">autocaptureOptions</span><span class="p">:</span> <span class="kt"><a href="../Structs/AutocaptureOptions.html">AutocaptureOptions</a></span><span class="p">?</span> <span class="o">=</span> <span class="kc">nil</span>
+    <span class="nv">autocaptureOptions</span><span class="p">:</span> <span class="kt"><a href="../Structs/AutocaptureOptions.html">AutocaptureOptions</a></span><span class="p">?</span> <span class="o">=</span> <span class="kc">nil</span><span class="p">,</span>
+    <span class="nv">hierarchicalGroups</span><span class="p">:</span> <span class="kt">Bool</span> <span class="o">=</span> <span class="kc">false</span>
 <span class="p">)</span></code></pre>
 
                         </div>
@@ -833,7 +886,7 @@ automatic capture takes place there.</p>
           </section>
         </section>
         <section id="footer">
-          <p>&copy; 2026 <a class="link" href="http://mixpanel.com" target="_blank" rel="external noopener">Mixpanel</a>. All rights reserved. (Last updated: 2026-11-20)</p>
+          <p>&copy; 2026 <a class="link" href="http://mixpanel.com" target="_blank" rel="external noopener">Mixpanel</a>. All rights reserved. (Last updated: 2026-12-01)</p>
           <p>Generated by <a class="link" href="https://github.com/realm/jazzy" target="_blank" rel="external noopener">jazzy ♪♫ v0.15.5</a>, a <a class="link" href="https://realm.io" target="_blank" rel="external noopener">Realm</a> project.</p>
         </section>
       </article>

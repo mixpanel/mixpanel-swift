@@ -160,7 +160,7 @@ jobs:
           # Use lib lint (not spec lint) because tag doesn't exist yet
           # lib lint validates against local working tree
           PODSPEC="${{ steps.config.outputs.podspec }}"
-          # Mixpanel dependencies that aren't on CocoaPods trunk are linted from their git tags.
+          # Mixpanel dependencies are linted from their GitHub tags, not CocoaPods trunk.
           ruby scripts/fetch-dependency-podspecs.rb "$PODSPEC" "$RUNNER_TEMP/pod-deps"
           EXTERNAL=()
           if compgen -G "$RUNNER_TEMP/pod-deps/*.podspec" > /dev/null; then

@@ -30,19 +30,15 @@ class MixpanelBaseTests: XCTestCase, MixpanelDelegate {
     }
 
     func removeDBfile(_ token: String? = nil) {
-        do {
-            let fileManager = FileManager.default
-
-            // Check if file exists
-            if fileManager.fileExists(atPath: dbFilePath(token)) {
-                // Delete file
-                try fileManager.removeItem(atPath: dbFilePath(token))
-            } else {
-                print("Unable to delete the test db file at \(dbFilePath(token)), the file does not exist")
+        let fileManager = FileManager.default
+        let dbPath = dbFilePath(token)
+        // Remove the WAL and shared-memory files too, so a later test can't pick them up.
+        for path in [dbPath, dbPath + "-wal", dbPath + "-shm"] where fileManager.fileExists(atPath: path) {
+            do {
+                try fileManager.removeItem(atPath: path)
+            } catch let error as NSError {
+                print("An error took place: \(error)")
             }
-
-        } catch let error as NSError {
-            print("An error took place: \(error)")
         }
     }
 

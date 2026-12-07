@@ -65,6 +65,18 @@ class MPDB {
             let openFlags =
                 SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
                 | SQLITE_OPEN_FILEPROTECTION_COMPLETEUNTILFIRSTUSERAUTHENTICATION
+            // The open flag only covers files SQLite creates, so files left by older SDK versions
+            // are updated too.
+            for path in databaseFilePaths(dbPath) where FileManager.default.fileExists(atPath: path) {
+                do {
+                    try FileManager.default.setAttributes(
+                        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                        ofItemAtPath: path)
+                } catch {
+                    MixpanelLogger.warn(
+                        message: "Unable to set file protection at path: \(path), error: \(error)")
+                }
+            }
             #else
             let openFlags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
             #endif
@@ -81,8 +93,14 @@ class MPDB {
                     var pragmaStatement: OpaquePointer?
                     if sqlite3_prepare_v2(db, pragmaString, -1, &pragmaStatement, nil) == SQLITE_OK {
                         if sqlite3_step(pragmaStatement) == SQLITE_ROW {
-                            let res = String(cString: sqlite3_column_text(pragmaStatement, 0))
-                            MixpanelLogger.info(message: "SQLite journal mode set to \(res)")
+                            // The pragma returns the journal mode actually in effect.
+                            let mode = sqlite3_column_text(pragmaStatement, 0).map { String(cString: $0) }
+                            if mode == "wal" {
+                                MixpanelLogger.info(message: "SQLite journal mode set to wal")
+                            } else {
+                                MixpanelLogger.warn(
+                                    message: "Could not enable journal_mode=WAL, using \(mode ?? "unknown")")
+                            }
                         } else {
                             logSqlError(message: "Failed to enable journal_mode=WAL")
                         }
@@ -104,18 +122,24 @@ class MPDB {
         MixpanelLogger.info(message: "Connection to database closed.")
     }
 
+    /// The database file plus its WAL and shared-memory files.
+    private func databaseFilePaths(_ dbPath: String) -> [String] {
+        return [dbPath, dbPath + "-wal", dbPath + "-shm"]
+    }
+
     private func recreate() {
         close()
         if let dbPath = pathToDb() {
-            do {
-                let manager = FileManager.default
-                if manager.fileExists(atPath: dbPath) {
-                    try manager.removeItem(atPath: dbPath)
-                    MixpanelLogger.info(message: "Deleted database file at path: \(dbPath)")
+            // Remove the WAL too, otherwise its frames can be replayed into the new database.
+            let manager = FileManager.default
+            for path in databaseFilePaths(dbPath) where manager.fileExists(atPath: path) {
+                do {
+                    try manager.removeItem(atPath: path)
+                    MixpanelLogger.info(message: "Deleted database file at path: \(path)")
+                } catch let error {
+                    MixpanelLogger.error(
+                        message: "Unable to remove database file at path: \(path), error: \(error)")
                 }
-            } catch let error {
-                MixpanelLogger.error(
-                    message: "Unable to remove database file at path: \(dbPath), error: \(error)")
             }
         }
         reconnect()

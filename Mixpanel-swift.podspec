@@ -1,16 +1,18 @@
 Pod::Spec.new do |s|
   s.name = 'Mixpanel-swift'
-  s.version = '7.1.0'
+  s.version = '7.2.0'
   s.module_name = 'Mixpanel'
   s.license = 'Apache License, Version 2.0'
   s.summary = 'Mixpanel tracking library for iOS (Swift)'
+  s.description = 'Mixpanel tracking library for iOS (Swift). CocoaPods support is deprecated; use Swift Package Manager. See https://github.com/mixpanel/mixpanel-swift#1-install-mixpanel'
+  s.deprecated = true
   s.swift_version = '5.0'
   s.homepage = 'https://mixpanel.com'
   s.author       = { 'Mixpanel, Inc' => 'support@mixpanel.com' }
   s.source       = { :git => 'https://github.com/mixpanel/mixpanel-swift.git',
                      :tag => "#{s.version}" }
   s.resource_bundles = {'Mixpanel' => ['Sources/Mixpanel/PrivacyInfo.xcprivacy']}
-  s.dependency 'MixpanelSwiftCommon', '~> 2.0.0'
+  s.dependency 'MixpanelSwiftCommon', '~> 2.1.0'
   s.ios.deployment_target = '15.0'
   s.ios.frameworks = 'UIKit', 'Foundation', 'CoreTelephony'
   s.ios.pod_target_xcconfig = {

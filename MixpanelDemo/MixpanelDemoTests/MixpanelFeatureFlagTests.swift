@@ -12,11 +12,20 @@ import XCTest
 
 // MARK: - Mocks and Helpers (Largely Unchanged)
 
+// Conforms without implementing `identity`, as delegates written before hierarchical groups do.
+private final class IdentitylessFlagDelegate: MixpanelFlagDelegate {
+    func getOptions() -> MixpanelOptions { MixpanelOptions(token: "test") }
+    func getDistinctId() -> String { "legacy_distinct_id" }
+    func getAnonymousId() -> String? { nil }
+    func track(event: String?, properties: Properties?) {}
+}
+
 class MockFeatureFlagDelegate: MixpanelFlagDelegate {
 
     var options: MixpanelOptions
     var distinctId: String
     var anonymousId: String?
+    var identity = MixpanelIdentity(userId: nil)
     var trackedEvents: [(event: String?, properties: Properties?)] = []
     var trackExpectation: XCTestExpectation?
     var getOptionsCallCount = 0
@@ -258,7 +267,9 @@ class MockFeatureFlagManager: FeatureFlagManager {
     }
 
     // Override recordFirstTimeEvent to prevent real network calls and track invocations
-    override func recordFirstTimeEvent(flagId: String, projectId: Int, firstTimeEventHash: String, distinctId: String) {
+    override func recordFirstTimeEvent(
+        flagId: String, projectId: Int, firstTimeEventHash: String, identity: FlagRequestIdentity
+    ) {
         recordFirstTimeEventCallCount += 1
         lastRecordedFlagId = flagId
         lastRecordedProjectId = projectId
@@ -722,6 +733,12 @@ class FeatureFlagManagerTests: XCTestCase {
 
     // --- State and Configuration Tests ---
 
+    func testDelegateWithoutIdentityDefaultsToNoUser() {
+        let delegate: MixpanelFlagDelegate = IdentitylessFlagDelegate()
+        XCTAssertNil(delegate.identity.userId)
+        XCTAssertNil(delegate.identity.companyId)
+    }
+
     func testAreFeaturesReady_InitialState() {
         XCTAssertFalse(manager.areFlagsReady(), "Features should not be ready initially")
     }
@@ -1062,6 +1079,42 @@ class FeatureFlagManagerTests: XCTestCase {
         }
         verifyTrackedEvent(
             experimentName: "feature_string", variantName: "v_str", checkTimingProperties: true, expectedLatency: 150)
+    }
+
+    // SDK-448: the OpenFeature provider passes this reserved fallback key; the literal is the
+    // contract mixpanel-swift-openfeature relies on, so it is spelled out here on purpose.
+    func testTracking_OpenFeatureFallbackKey_AddsOpenFeatureProviderProperty() {
+        setupReadyFlags()
+        expectTracking {
+            _ = manager.getVariantSync("feature_int", fallback: MixpanelFlagVariant(key: "$openfeature_provider"))
+        }
+        verifyTrackedEvent(experimentName: "feature_int", variantName: "v_int") { props in
+            XCTAssertEqual(props["$openfeature_provider"] as? Bool, true)
+        }
+    }
+
+    func testTracking_DirectCall_DoesNotAddOpenFeatureProviderProperty() {
+        setupReadyFlags()
+        expectTracking {
+            _ = manager.getVariantSync("feature_int", fallback: defaultFallback)
+        }
+        verifyTrackedEvent(experimentName: "feature_int", variantName: "v_int") { props in
+            XCTAssertNil(props["$openfeature_provider"], "Direct SDK calls must not be tagged")
+        }
+    }
+
+    func testTracking_OpenFeatureFallbackKey_StillReturnsFallbackWhenFlagMissing() {
+        setupReadyFlags()
+        let result = manager.getVariantSync(
+            "missing_feature", fallback: MixpanelFlagVariant(key: "$openfeature_provider"))
+        waitBriefly()
+        XCTAssertEqual(mockDelegate.trackedEvents.count, 0, "No exposure for a missing flag")
+        XCTAssertEqual(result.key, "$openfeature_provider")
+        if case .fallback(let reason) = result.source {
+            XCTAssertEqual(reason, .flagNotFound)
+        } else {
+            XCTFail("Expected a fallback source")
+        }
     }
 
     func testTracking_DoesNotTrackForFallback_Sync() {

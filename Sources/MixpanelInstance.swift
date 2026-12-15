@@ -1637,9 +1637,9 @@ extension MixpanelInstance {
     }
 
     /// Sends the people queue once although tracking is opted out, so the `$delete` that
-    /// `optOutTracking()` queued reaches Mixpanel. Events and groups stay queued, as before. On a
-    /// hierarchical groups project the user profile lives in the groups queue, so that is sent
-    /// instead. Must be called on `trackingQueue`.
+    /// `optOutTracking()` queued reaches Mixpanel. `optOutTracking()` empties every queue first,
+    /// so that `$delete` is the only row sent. On a hierarchical groups project the user profile
+    /// lives in the groups queue, so that is sent instead. Must be called on `trackingQueue`.
     private func flushPeopleAfterOptOut() {
         if isFlushing {
             hasPendingOptOutPeopleFlush = true
@@ -2359,8 +2359,9 @@ extension MixpanelInstance {
        This method is used to opt out tracking. This causes all events and people request no longer
        to be sent back to the Mixpanel server.
 
-       If the current user is identified, a `$delete` for their Mixpanel People profile is sent
-       right away. If it cannot be sent, it stays queued until tracking is opted in again.
+       Events and profile updates that are queued but not sent yet are dropped. If the current
+       user is identified, a `$delete` for their Mixpanel People profile is then sent right away.
+       If it cannot be sent, it stays queued until tracking is opted in again.
        */
     public func optOutTracking() {
         trackingQueue.async { [weak self] in
@@ -2369,10 +2370,11 @@ extension MixpanelInstance {
             // It is sent by flushPeopleAfterOptOut() once the opt-out flag is set. It must be the
             // last people update for this user: a later $set would create the profile again.
             var queuedProfileDelete = false
+            // As Android does, drop everything queued and not sent yet, so the $delete below is the
+            // only row sent after opt-out. On a hierarchical groups project this also keeps shared
+            // company and team updates in the groups queue from being uploaded after opt-out.
+            self.mixpanelPersistence.removeAllEntities()
             if self.hierarchicalGroups {
-                // As reset() does, drop profile updates queued before identify: they would
-                // otherwise go to whichever user and company identify next.
-                self.mixpanelPersistence.removeUnidentifiedPeople()
                 // Delete the user profile while the identity is still known. Never delete the
                 // company or team group profiles, which other users share.
                 let identity = self.identity

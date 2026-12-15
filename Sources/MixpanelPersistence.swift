@@ -249,6 +249,13 @@ class MixpanelPersistence {
         mpdb.deleteRows(.people, flag: PersistenceConstant.unIdentifiedFlag)
     }
 
+    /// Drops every queued event, people update and group update that hasn't been sent yet.
+    func removeAllEntities() {
+        for type in PersistenceType.allCases {
+            mpdb.deleteRows(type, isDeleteAll: true)
+        }
+    }
+
     static func saveOptOutStatusFlag(value: Bool, instanceName: String) {
         guard let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName) else {
             return

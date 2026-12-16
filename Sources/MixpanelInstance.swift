@@ -1581,17 +1581,10 @@ extension MixpanelInstance {
     public func flush(performFullFlush: Bool = false, completion: (() -> Void)? = nil) {
         if hasOptedOutTracking() {
             // Opted out: send only a `$delete` that optOutTracking() queued and that could not be
-            // sent yet (offline, or a failed request). Nothing else is queued while opted out.
-            // Android's background sender retries it the same way.
-            // Only when one is queued, so mixpanelWillFlush isn't called on every timer tick.
+            // sent yet (offline, or a failed request). Android's background sender retries it the
+            // same way.
             trackingQueue.async { [weak self] in
-                guard let self = self else { return }
-                let type: FlushType = self.hierarchicalGroups ? .groups : .people
-                let queued = self.mixpanelPersistence.loadEntitiesInBatch(
-                    type: self.persistenceTypeFromFlushType(type), batchSize: 1)
-                if !queued.isEmpty {
-                    self.flushPeopleAfterOptOut()
-                }
+                self?.flushPeopleAfterOptOut()
             }
             if let completion = completion {
                 DispatchQueue.main.async(execute: completion)
@@ -1654,6 +1647,14 @@ extension MixpanelInstance {
     /// so that `$delete` is the only row sent. On a hierarchical groups project the user profile
     /// lives in the groups queue, so that is sent instead. Must be called on `trackingQueue`.
     private func flushPeopleAfterOptOut() {
+        // Only when the queue holds nothing but `$delete` rows. Older SDK versions kept other
+        // profile updates queued on opt-out; those stay unsent while opted out, as before.
+        // Also skips an empty queue, so mixpanelWillFlush isn't called on every timer tick.
+        let type: FlushType = hierarchicalGroups ? .groups : .people
+        let queued = mixpanelPersistence.loadEntitiesInBatch(type: persistenceTypeFromFlushType(type))
+        if queued.isEmpty || queued.contains(where: { $0["$delete"] == nil }) {
+            return
+        }
         if isFlushing {
             hasPendingOptOutPeopleFlush = true
             return
@@ -1662,7 +1663,7 @@ extension MixpanelInstance {
             return
         }
         isFlushing = true
-        flushNextBatch(hierarchicalGroups ? [.groups] : [.people], ignoringOptOut: true, completion: nil)
+        flushNextBatch([type], ignoringOptOut: true, completion: nil)
     }
 
     /// Reads one batch of the first remaining type on `trackingQueue`, sends it on `networkQueue`,

@@ -634,6 +634,34 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         removeDBfile(token)
     }
 
+    func testFlushWhileOptedOutKeepsProfileUpdatesFromOlderVersions() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        waitForTrackingQueue(testMixpanel)
+        // Older SDK versions kept identified profile updates queued on opt-out.
+        testMixpanel.mixpanelPersistence.saveEntity(
+            ["$set": ["plan": "pro"] as InternalProperties, "$token": token, "$distinct_id": "user-a"],
+            type: .people)
+
+        testMixpanel.flush()
+        waitForTrackingQueue(testMixpanel)
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.bodies(path: "/engage").filter { $0.contains(token) }.isEmpty,
+            "nothing but a $delete is sent while opted out")
+        XCTAssertEqual(peopleQueue(token: token).count, 1, "the update stays queued, as before")
+        removeDBfile(token)
+    }
+
     func testRelaunchWithDefaultOptOutSendsOnlyTheOriginalDelete() {
         OptOutRecordingURLProtocol.reset()
         URLProtocol.registerClass(OptOutRecordingURLProtocol.self)

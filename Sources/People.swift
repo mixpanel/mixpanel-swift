@@ -58,7 +58,9 @@ open class People {
     ]
 
     /// Queues a people update. With `onSerialQueue`, the caller is already on `serialQueue` and the
-    /// row is stored before this returns, under the current `distinctId`.
+    /// row is stored before this returns, under the current `distinctId`. That applies only when
+    /// hierarchical groups are off: with them on, the row goes through
+    /// `addHierarchicalGroupsRecord`, which stores it asynchronously.
     func addPeopleRecordToQueueWithAction(
         _ action: String, properties: InternalProperties, onSerialQueue: Bool = false
     ) {

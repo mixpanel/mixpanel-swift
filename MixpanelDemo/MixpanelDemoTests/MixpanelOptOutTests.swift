@@ -733,4 +733,131 @@ class MixpanelOptOutTests: MixpanelBaseTests {
             "When opted out, events should not be queued or flushed")
         removeDBfile(testMixpanel.apiToken)
     }
+
+    // MARK: - A $delete that could not be sent
+
+    private func queuedDeletes(_ token: String) -> Queue {
+        return peopleQueue(token: token).filter { $0["$delete"] != nil }
+    }
+
+    func testRepeatedOptOutKeepsUnsentDelete() {
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // mixpanelWillFlush is false: the $delete can't be sent
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(queuedDeletes(token).count, 1)
+
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        let deletes = queuedDeletes(token)
+        XCTAssertEqual(deletes.count, 1, "A repeat opt-out must keep the unsent $delete")
+        XCTAssertEqual(deletes.first?["$distinct_id"] as? String, "user-a")
+        removeDBfile(token)
+    }
+
+    func testFlushWhileOptedOutSendsUnsentDelete() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // the first send is blocked
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(queuedDeletes(token).count, 1, "the $delete is still queued")
+
+        // Later, while the user is still opted out, a flush sends it.
+        mixpanelWillFlush = true
+        testMixpanel.flush()
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.waitForBody(
+                path: "/engage", containing: ["\"$delete\"", "\"user-a\""]))
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(queuedDeletes(token).isEmpty)
+        XCTAssertTrue(OptOutRecordingURLProtocol.bodies(path: "/track").isEmpty, "only the $delete is sent")
+        removeDBfile(token)
+    }
+
+    func testRelaunchWithDefaultOptOutSendsOnlyTheOriginalDelete() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        var testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // the first send is blocked
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        // Simulate an app relaunch with optOutTrackingByDefault.
+        Mixpanel.removeInstance(name: token)
+        mixpanelWillFlush = true
+        testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self
+        waitForTrackingQueue(testMixpanel)
+        let deletes = queuedDeletes(token)
+        XCTAssertEqual(deletes.count, 1, "no second $delete for the new anonymous identity")
+        XCTAssertEqual(deletes.first?["$distinct_id"] as? String, "user-a")
+
+        testMixpanel.flush()
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.waitForBody(
+                path: "/engage", containing: ["\"$delete\"", "\"user-a\""]))
+        waitForTrackingQueue(testMixpanel)
+        let sentDeletes = OptOutRecordingURLProtocol.bodies(path: "/engage").filter {
+            $0.contains("\"$delete\"")
+        }
+        XCTAssertEqual(sentDeletes.count, 1)
+        XCTAssertTrue(queuedDeletes(token).isEmpty)
+        removeDBfile(token)
+    }
+
+    func testDefaultOptOutAtLaunchDoesNotDeleteIdentifiedUser() {
+        // Upgrade from 7.2.0: reset() there wiped the stored opt-in, so the user is identified
+        // but has no opt-out status, and optOutTrackingByDefault opts them out at launch.
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        var testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.identify(distinctId: "user-b")
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertNil(MixpanelPersistence.loadOptOutStatusFlag(instanceName: token))
+
+        Mixpanel.removeInstance(name: token)
+        testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertTrue(testMixpanel.hasOptedOutTracking())
+        XCTAssertTrue(queuedDeletes(token).isEmpty, "the default opt-out must not queue a $delete")
+        XCTAssertFalse(
+            OptOutRecordingURLProtocol.bodies(path: "/engage").contains { $0.contains("\"$delete\"") },
+            "the default opt-out must not send a $delete")
+        removeDBfile(token)
+    }
 }

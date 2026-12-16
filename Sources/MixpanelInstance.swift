@@ -617,7 +617,7 @@ open class MixpanelInstance: CustomDebugStringConvertible, FlushDelegate, AEDele
         // note: we don't override opt out persistence here since opt-out default state is often
         // used as an initial state while GDPR information is being collected
         if optOutTrackingByDefault && (hasOptedOutTracking() || optOutStatus == nil) {
-            optOutTracking()
+            optOutTracking(deleteProfile: false)
         }
 
         flushInstance.flushInterval = flushInterval
@@ -1580,6 +1580,12 @@ extension MixpanelInstance {
        */
     public func flush(performFullFlush: Bool = false, completion: (() -> Void)? = nil) {
         if hasOptedOutTracking() {
+            // Opted out: send only a `$delete` that optOutTracking() queued and that could not be
+            // sent yet (offline, or a failed request). Nothing else is queued while opted out.
+            // Android's background sender retries it the same way.
+            trackingQueue.async { [weak self] in
+                self?.flushPeopleAfterOptOut()
+            }
             if let completion = completion {
                 DispatchQueue.main.async(execute: completion)
             }
@@ -2361,9 +2367,16 @@ extension MixpanelInstance {
 
        Events and profile updates that are queued but not sent yet are dropped. If the current
        user is identified, a `$delete` for their Mixpanel People profile is then sent right away.
-       If it cannot be sent, it stays queued until tracking is opted in again.
+       If it cannot be sent, it stays queued and later flushes send it.
        */
     public func optOutTracking() {
+        optOutTracking(deleteProfile: true)
+    }
+
+    /// - parameter deleteProfile: false for the opt-out that `optOutTrackingByDefault` applies at
+    ///   init. That one is not the user's choice, so it must not delete the profile of a user who
+    ///   is still identified from an earlier launch.
+    func optOutTracking(deleteProfile: Bool) {
         trackingQueue.async { [weak self] in
             guard let self = self else { return }
             // Store the $delete now, under the current user, because the identity is cleared below.
@@ -2379,7 +2392,9 @@ extension MixpanelInstance {
             if !self.hasOptedOutTracking() {
                 self.mixpanelPersistence.removeAllEntities()
             }
-            if self.hierarchicalGroups {
+            if !deleteProfile {
+                // Init-time default opt-out: no $delete.
+            } else if self.hierarchicalGroups {
                 // Delete the user profile while the identity is still known. Never delete the
                 // company or team group profiles, which other users share.
                 let identity = self.identity

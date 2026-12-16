@@ -654,6 +654,24 @@ class MixpanelHierarchicalGroupsTests: MixpanelBaseTests {
         XCTAssertEqual(countEvents(mixpanel, "before opt-out"), 0)
     }
 
+    func testRepeatedOptOutKeepsUnsentUserDelete() {
+        let mixpanel = newApi(true)
+        identify(mixpanel, "user_123", "acme")
+        mixpanel.optOutTracking()
+        waitForTrackingQueue(mixpanel)
+        XCTAssertEqual(groups(mixpanel).count, 1, "the user's $delete is queued")
+
+        // A repeat opt-out (also what init does with optOutTrackingByDefault for an opted-out
+        // user) must not drop the unsent $delete: the identity is gone, so it can't be re-queued.
+        mixpanel.optOutTracking()
+        waitForTrackingQueue(mixpanel)
+
+        let groups = self.groups(mixpanel)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertNotNil(groups[0]["$delete"])
+        XCTAssertEqual(groups[0]["$group_id"] as? String, "user_123")
+    }
+
     func testOptOutBeforeIdentifyDropsQueuedPeopleUpdates() {
         let mixpanel = newApi(true)
         mixpanel.people.set(property: "plan", to: "pro")

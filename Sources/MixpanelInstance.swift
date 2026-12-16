@@ -2373,7 +2373,12 @@ extension MixpanelInstance {
             // As Android does, drop everything queued and not sent yet, so the $delete below is the
             // only row sent after opt-out. On a hierarchical groups project this also keeps shared
             // company and team updates in the groups queue from being uploaded after opt-out.
-            self.mixpanelPersistence.removeAllEntities()
+            // Skip it when already opted out (a repeat call, or init with optOutTrackingByDefault):
+            // nothing is queued while opted out except a $delete that has not been sent yet, and
+            // the identity is already cleared, so it could not be queued again.
+            if !self.hasOptedOutTracking() {
+                self.mixpanelPersistence.removeAllEntities()
+            }
             if self.hierarchicalGroups {
                 // Delete the user profile while the identity is still known. Never delete the
                 // company or team group profiles, which other users share.

@@ -57,7 +57,13 @@ open class People {
         "$set", "$set_once", "$unset", "$union", "$remove", "$delete",
     ]
 
-    func addPeopleRecordToQueueWithAction(_ action: String, properties: InternalProperties) {
+    /// Queues a people update. With `onSerialQueue`, the caller is already on `serialQueue` and the
+    /// row is stored before this returns, under the current `distinctId`. That applies only when
+    /// hierarchical groups are off: with them on, the row goes through
+    /// `addHierarchicalGroupsRecord`, which stores it asynchronously.
+    func addPeopleRecordToQueueWithAction(
+        _ action: String, properties: InternalProperties, onSerialQueue: Bool = false
+    ) {
         if mixpanelInstance?.hasOptedOutTracking() ?? false {
             return
         }
@@ -68,7 +74,7 @@ open class People {
         let epochMilliseconds = round(Date().timeIntervalSince1970 * 1000)
         let ignoreTimeCopy = ignoreTime
 
-        serialQueue.async { [weak self, action, properties] in
+        let saveRecord = { [weak self, action, properties] in
             guard let self = self else { return }
 
             var r = InternalProperties()
@@ -123,6 +129,11 @@ open class People {
                 self.mixpanelPersistence.saveEntity(
                     r, type: .people, flag: PersistenceConstant.unIdentifiedFlag)
             }
+        }
+        if onSerialQueue {
+            saveRecord()
+        } else {
+            serialQueue.async(execute: saveRecord)
         }
 
         if MixpanelInstance.isiOSAppExtension() {

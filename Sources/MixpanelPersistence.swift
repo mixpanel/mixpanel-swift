@@ -249,6 +249,13 @@ class MixpanelPersistence {
         mpdb.deleteRows(.people, flag: PersistenceConstant.unIdentifiedFlag)
     }
 
+    /// Drops every queued event, people update and group update that hasn't been sent yet.
+    func removeAllEntities() {
+        for type in PersistenceType.allCases {
+            mpdb.deleteRows(type, isDeleteAll: true)
+        }
+    }
+
     static func saveOptOutStatusFlag(value: Bool, instanceName: String) {
         guard let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName) else {
             return
@@ -442,6 +449,8 @@ class MixpanelPersistence {
             companyId: defaults.string(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.companyID)"))
     }
 
+    /// Clears the identity, super properties, timed events and flag cache stored by `reset()`.
+    /// The opt-out status is not cleared.
     static func deleteMPUserDefaultsData(instanceName: String) {
         guard let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName) else {
             return
@@ -454,7 +463,6 @@ class MixpanelPersistence {
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.companyID)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.alias)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.hadPersistedDistinctId)")
-        defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.optOutStatus)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.timedEvents)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.superProperties)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.flagsPersistence)")

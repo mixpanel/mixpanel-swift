@@ -1583,8 +1583,15 @@ extension MixpanelInstance {
             // Opted out: send only a `$delete` that optOutTracking() queued and that could not be
             // sent yet (offline, or a failed request). Nothing else is queued while opted out.
             // Android's background sender retries it the same way.
+            // Only when one is queued, so mixpanelWillFlush isn't called on every timer tick.
             trackingQueue.async { [weak self] in
-                self?.flushPeopleAfterOptOut()
+                guard let self = self else { return }
+                let type: FlushType = self.hierarchicalGroups ? .groups : .people
+                let queued = self.mixpanelPersistence.loadEntitiesInBatch(
+                    type: self.persistenceTypeFromFlushType(type), batchSize: 1)
+                if !queued.isEmpty {
+                    self.flushPeopleAfterOptOut()
+                }
             }
             if let completion = completion {
                 DispatchQueue.main.async(execute: completion)

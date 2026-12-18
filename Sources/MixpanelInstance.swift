@@ -2322,7 +2322,7 @@ extension MixpanelInstance {
                 companyId: identity.companyId)
         }
 
-        if MixpanelInstance.isiOSAppExtension() {
+        if MixpanelInstance.isiOSAppExtension {
             flush()
         }
     }

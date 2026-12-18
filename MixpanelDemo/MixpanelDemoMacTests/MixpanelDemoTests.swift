@@ -14,6 +14,22 @@ import XCTest
 private let devicePrefix = "$device:"
 class MixpanelDemoTests: MixpanelBaseTests {
 
+    func testModelIsMacModelIdentifierNotArchitecture() {
+        // mixpanel-swift #597: $model on macOS used to be the CPU architecture.
+        let models = [
+            AutomaticProperties.properties["$model"] as? String ?? "",
+            AutomaticProperties.peopleProperties["$ios_device_model"] as? String ?? "",
+        ]
+        for model in models {
+            XCTAssertFalse(model.isEmpty)
+            XCTAssertFalse(["arm64", "arm64e", "x86_64", "Unknown"].contains(model), "got \(model)")
+        }
+    }
+
+    func testSysctlStringReturnsNilForUnknownName() {
+        XCTAssertNil(AutomaticProperties.sysctlString("hw.mixpanel_does_not_exist"))
+    }
+
     func test5XXResponse() {
         let testMixpanel = Mixpanel.initialize(token: randomId(), flushInterval: 60)
         testMixpanel.serverURL = kFakeServerUrl

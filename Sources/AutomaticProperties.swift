@@ -126,26 +126,28 @@ class AutomaticProperties {
         #endif
     }
 
-    class func deviceModel() -> String {
-        var modelCode: String = "Unknown"
-        if AutomaticProperties.isiOSAppOnMac() {
-            // iOS App Running on Apple Silicon Mac
-            var size = 0
-            sysctlbyname("hw.model", nil, &size, nil, 0)
-            var model = [CChar](repeating: 0, count: size)
-            sysctlbyname("hw.model", &model, &size, nil, 0)
-            modelCode = String(cString: model)
-        } else {
-            var systemInfo = utsname()
-            uname(&systemInfo)
-            let size = MemoryLayout<CChar>.size
-            modelCode = withUnsafePointer(to: &systemInfo.machine) {
-                $0.withMemoryRebound(to: CChar.self, capacity: size) {
-                    String(cString: UnsafePointer<CChar>($0))
-                }
+    class func deviceModel(onMac: Bool = AutomaticProperties.isRunningOnMac()) -> String {
+        // On a Mac, uname's machine field is the CPU architecture (e.g. "arm64"),
+        // so read the model identifier (e.g. "MacBookPro18,1") instead.
+        if onMac, let model = sysctlString("hw.model") {
+            return model
+        }
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let size = MemoryLayout<CChar>.size
+        return withUnsafePointer(to: &systemInfo.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: size) {
+                String(cString: UnsafePointer<CChar>($0))
             }
         }
-        return modelCode
+    }
+
+    class func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var value = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return nil }
+        return String(cString: value)
     }
 
     #if os(watchOS)
@@ -173,6 +175,14 @@ class AutomaticProperties {
 
     class func isiOSAppOnMac() -> Bool {
         return ProcessInfo.processInfo.isiOSAppOnMac
+    }
+
+    class func isRunningOnMac() -> Bool {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        return true
+        #else
+        return isiOSAppOnMac()
+        #endif
     }
 
     class func libVersion() -> String {

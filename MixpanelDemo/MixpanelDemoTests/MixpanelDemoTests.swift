@@ -14,6 +14,18 @@ import XCTest
 private let devicePrefix = "$device:"
 class MixpanelDemoTests: MixpanelBaseTests {
 
+    func testDeviceModelMacBranchReturnsModelIdentifier() {
+        // The simulator runs on a Mac, so the hw.model branch returns the host's model
+        // identifier rather than the "arm64"/"x86_64" uname reports there (#597).
+        let model = AutomaticProperties.deviceModel(onMac: true)
+        XCTAssertFalse(model.isEmpty)
+        XCTAssertFalse(["arm64", "arm64e", "x86_64"].contains(model), "got \(model)")
+    }
+
+    func testSysctlStringReturnsNilForUnknownName() {
+        XCTAssertNil(AutomaticProperties.sysctlString("hw.mixpanel_does_not_exist"))
+    }
+
     func test5XXResponse() {
         let testMixpanel = Mixpanel.initialize(
             token: randomId(), trackAutomaticEvents: true, flushInterval: 60)

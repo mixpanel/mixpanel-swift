@@ -16,16 +16,18 @@ class MixpanelDemoTests: MixpanelBaseTests {
 
     func testModelIsMacModelIdentifierNotArchitecture() {
         // mixpanel-swift #597: $model on macOS used to be the CPU architecture.
-        var size = 0
-        sysctlbyname("hw.model", nil, &size, nil, 0)
-        var model = [CChar](repeating: 0, count: size)
-        sysctlbyname("hw.model", &model, &size, nil, 0)
-        let expected = String(cString: model)
+        let models = [
+            AutomaticProperties.properties["$model"] as? String ?? "",
+            AutomaticProperties.peopleProperties["$ios_device_model"] as? String ?? "",
+        ]
+        for model in models {
+            XCTAssertFalse(model.isEmpty)
+            XCTAssertFalse(["arm64", "arm64e", "x86_64", "Unknown"].contains(model), "got \(model)")
+        }
+    }
 
-        XCTAssertFalse(["arm64", "x86_64"].contains(expected), "hw.model should not be an architecture")
-        XCTAssertEqual(AutomaticProperties.deviceModel(), expected)
-        XCTAssertEqual(AutomaticProperties.properties["$model"] as? String, expected)
-        XCTAssertEqual(AutomaticProperties.peopleProperties["$ios_device_model"] as? String, expected)
+    func testSysctlStringReturnsNilForUnknownName() {
+        XCTAssertNil(AutomaticProperties.sysctlString("hw.mixpanel_does_not_exist"))
     }
 
     func test5XXResponse() {

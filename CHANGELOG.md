@@ -1,3 +1,16 @@
+Last tag: 7.1.1
+## [7.2.0](https://github.com/mixpanel/mixpanel-swift/tree/7.2.0) (2026-12-01)
+
+### Features
+
+- hierarchical groups support (#798) ([#798](https://github.com/mixpanel/mixpanel-swift/pull/798))
+
+### Fixes
+
+- skip CoreTelephony startup lookup on iOS Simulator (#807) ([#807](https://github.com/mixpanel/mixpanel-swift/pull/807))
+
+[Full Changelog](https://github.com/mixpanel/mixpanel-swift/compare/7.1.1...7.2.0)
+
 Last tag: 7.1.0
 ## [7.1.1](https://github.com/mixpanel/mixpanel-swift/tree/7.1.1) (2026-11-20)
 

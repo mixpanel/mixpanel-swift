@@ -17,7 +17,7 @@
     <a title="MixpanelInstance Class Reference"></a>
     <header>
       <div class="content-wrapper">
-        <p><a href="../index.html">Mixpanel 7.1.1 Docs</a> (73% documented)</p>
+        <p><a href="../index.html">Mixpanel 7.2.0 Docs</a> (74% documented)</p>
         <p class="header-right"><a href="https://github.com/mixpanel/mixpanel-swift"><img src="../img/gh.png" alt="GitHub"/>View on GitHub</a></p>
         <div class="header-right">
           <form role="search" action="../search.json">
@@ -199,6 +199,9 @@
             <a href="../Typealiases.html">Type Aliases</a>
             <ul class="nav-group-tasks">
               <li class="nav-group-task">
+                <a href="../Typealiases.html#/s:8Mixpanel0A8Identitya">MixpanelIdentity</a>
+              </li>
+              <li class="nav-group-task">
                 <a href="../Typealiases.html#/s:8Mixpanel10Propertiesa">Properties</a>
               </li>
             </ul>
@@ -290,14 +293,20 @@
                     <section class="section">
                       <div class="pointer"></div>
                       <div class="abstract">
-                        <p>distinctId string that uniquely identifies the current user.</p>
+                        <p>The distinct id Mixpanel resolves the current user to. Before any calls to <code>identify</code>,
+this is <code>$device:</code> followed by the device id.</p>
+
+<p>This should not be used on a hierarchical groups project, where a user is identified by
+their company and user id: use <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC8identity0A11SwiftCommon0A8IdentityVvp">identity</a></code> instead. Reading it logs a warning there and
+returns Mixpanel&rsquo;s best match for the current user, and setting it is a no-op with an error
+log.</p>
 
                       </div>
                       <div class="declaration">
                         <h4>Declaration</h4>
                         <div class="language">
                           <p class="aside-title">Swift</p>
-                          <pre class="highlight swift"><code><span class="kd">open</span> <span class="k">var</span> <span class="nv">distinctId</span><span class="p">:</span> <span class="kt">String</span></code></pre>
+                          <pre class="highlight swift"><code><span class="kd">open</span> <span class="k">var</span> <span class="nv">distinctId</span><span class="p">:</span> <span class="kt">String</span> <span class="p">{</span> <span class="k">get</span> <span class="k">set</span> <span class="p">}</span></code></pre>
 
                         </div>
                       </div>
@@ -1045,7 +1054,9 @@ The default value is UINT64_MAX (no maximum session duration).</p>
                     <section class="section">
                       <div class="pointer"></div>
                       <div class="abstract">
-                        <p>Undocumented</p>
+                        <p>Returns the distinct id Mixpanel resolves the current user to. See <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC10distinctIdSSvp">distinctId</a></code>. This
+should not be used on a hierarchical groups project, where it logs a warning; use
+<code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC8identity0A11SwiftCommon0A8IdentityVvp">identity</a></code> instead.</p>
 
                       </div>
                       <div class="declaration">
@@ -1053,6 +1064,38 @@ The default value is UINT64_MAX (no maximum session duration).</p>
                         <div class="language">
                           <p class="aside-title">Swift</p>
                           <pre class="highlight swift"><code><span class="kd">public</span> <span class="kd">func</span> <span class="nf">getDistinctId</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kt">String</span></code></pre>
+
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                </li>
+                <li class="item">
+                  <div>
+                    <code>
+                    <a name="/s:8Mixpanel0A8InstanceC8identity0A11SwiftCommon0A8IdentityVvp"></a>
+                    <a name="//apple_ref/swift/Property/identity" class="dashAnchor"></a>
+                    <a class="token" href="#/s:8Mixpanel0A8InstanceC8identity0A11SwiftCommon0A8IdentityVvp">identity</a>
+                    </code>
+                  </div>
+                  <div class="height-container">
+                    <div class="pointer-container"></div>
+                    <section class="section">
+                      <div class="pointer"></div>
+                      <div class="abstract">
+                        <p>Who events are currently attributed to: the identified user, their company on a
+hierarchical groups project, and the device id. Pass it to other Mixpanel SDKs, such as
+Session Replay, so their data resolves to the same user.</p>
+
+<p>Before <code>identify</code> the user id is nil and only the device id is set. The returned identity
+is a snapshot and does not change after a later <code>identify</code> or <code>reset()</code>.</p>
+
+                      </div>
+                      <div class="declaration">
+                        <h4>Declaration</h4>
+                        <div class="language">
+                          <p class="aside-title">Swift</p>
+                          <pre class="highlight swift"><code><span class="kd">open</span> <span class="k">var</span> <span class="nv">identity</span><span class="p">:</span> <span class="kt"><a href="../Typealiases.html#/s:8Mixpanel0A8Identitya">MixpanelIdentity</a></span> <span class="p">{</span> <span class="k">get</span> <span class="p">}</span></code></pre>
 
                         </div>
                       </div>
@@ -1140,6 +1183,9 @@ flags under the new identity. Any <code>flags.loadFlags(completion:)</code> call
 a fetch that was in flight at the moment identify was called will fire with <code>false</code>
 (so callers don&rsquo;t hang) — they will <em>not</em> receive the result of the new identity&rsquo;s fetch.</p>
 
+<p>Not supported on a hierarchical groups project, which identifies a user by company and user
+id, so it is logged and ignored there. Use <code>identify(identity:)</code> instead.</p>
+
                       </div>
                       <div class="declaration">
                         <h4>Declaration</h4>
@@ -1199,6 +1245,86 @@ This should only be set to false if you wish to prevent people profile updates f
                 <li class="item">
                   <div>
                     <code>
+                    <a name="/s:8Mixpanel0A8InstanceC8identify8identity10completiony0A11SwiftCommon0A8IdentityV_yycSgtF"></a>
+                    <a name="//apple_ref/swift/Method/identify(identity:completion:)" class="dashAnchor"></a>
+                    <a class="token" href="#/s:8Mixpanel0A8InstanceC8identify8identity10completiony0A11SwiftCommon0A8IdentityV_yycSgtF">identify(identity:<wbr>completion:<wbr>)</a>
+                    </code>
+                  </div>
+                  <div class="height-container">
+                    <div class="pointer-container"></div>
+                    <section class="section">
+                      <div class="pointer"></div>
+                      <div class="abstract">
+                        <p>Associates all future events and <code><a href="../Classes/People.html">People</a></code> updates with the given identity.</p>
+
+<p>On a project that uses hierarchical groups, enabled with <code><a href="../Classes/MixpanelOptions.html#/s:8Mixpanel0A7OptionsC18hierarchicalGroupsSbvp">MixpanelOptions.hierarchicalGroups</a></code>,
+identify with both a user and a company. Mixpanel builds the user&rsquo;s distinct id from
+<code>$company_id</code> and <code>$user_id</code>, so the company is part of the user&rsquo;s identity: the same user id
+in two companies is two users. Every later event carries <code>$company_id</code> beside <code>$user_id</code> and
+<code>$device_id</code>, and <code><a href="../Classes/People.html">People</a></code> updates go to that company&rsquo;s <code>$user_id</code> group profile. Both ids
+persist across restarts until the next identify or <code>reset()</code>.</p>
+<pre class="highlight swift"><code><span class="n">mixpanel</span><span class="o">.</span><span class="nf">identify</span><span class="p">(</span><span class="nv">identity</span><span class="p">:</span> <span class="kt">MixpanelIdentity</span><span class="p">(</span><span class="nv">userId</span><span class="p">:</span> <span class="s">"user_123"</span><span class="p">,</span> <span class="nv">companyId</span><span class="p">:</span> <span class="s">"acme"</span><span class="p">))</span>
+</code></pre>
+
+<p>Calling this with the current user and a different company is an identity change, as switching
+users is. No <code>$identify</code> event is tracked: Mixpanel ties the device to the user from the
+<code>$device_id</code>, <code>$user_id</code> and <code>$company_id</code> on later events. An identity without both a user id
+and a company id is logged and ignored.</p>
+
+<p>On any other project Mixpanel ignores <code>$company_id</code>, so an identity that names a company is
+logged and ignored rather than attributed without it. An identity with a nil or empty user id
+is also logged and ignored.</p>
+
+<p>The SDK owns the device id, which stays the same across identifies so earlier anonymous
+activity follows the user. A <code>deviceId</code> on the identity is ignored, with a warning when it
+differs from <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC11anonymousIdSSSgvp">anonymousId</a></code>; set the device id with <code><a href="../Classes/MixpanelOptions.html#/s:8Mixpanel0A7OptionsC16deviceIdProviderSSSgycSgvp">MixpanelOptions.deviceIdProvider</a></code>.</p>
+
+                      </div>
+                      <div class="declaration">
+                        <h4>Declaration</h4>
+                        <div class="language">
+                          <p class="aside-title">Swift</p>
+                          <pre class="highlight swift"><code><span class="kd">public</span> <span class="kd">func</span> <span class="nf">identify</span><span class="p">(</span><span class="nv">identity</span><span class="p">:</span> <span class="kt"><a href="../Typealiases.html#/s:8Mixpanel0A8Identitya">MixpanelIdentity</a></span><span class="p">,</span> <span class="nv">completion</span><span class="p">:</span> <span class="p">(()</span> <span class="o">-&gt;</span> <span class="kt">Void</span><span class="p">)?</span> <span class="o">=</span> <span class="kc">nil</span><span class="p">)</span></code></pre>
+
+                        </div>
+                      </div>
+                      <div>
+                        <h4>Parameters</h4>
+                        <table class="graybox">
+                          <tbody>
+                            <tr>
+                              <td>
+                                <code>
+                                <em>identity</em>
+                                </code>
+                              </td>
+                              <td>
+                                <div>
+                                  <p>the user, and on a hierarchical groups project their company</p>
+                                </div>
+                              </td>
+                            </tr>
+                            <tr>
+                              <td>
+                                <code>
+                                <em>completion</em>
+                                </code>
+                              </td>
+                              <td>
+                                <div>
+                                  <p>an optional completion handler for when the identify has completed.</p>
+                                </div>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  </div>
+                </li>
+                <li class="item">
+                  <div>
+                    <code>
                     <a name="/s:8Mixpanel0A8InstanceC11createAlias_10distinctId9usePeople11andIdentify10completionySS_SSS2byycSgtF"></a>
                     <a name="//apple_ref/swift/Method/createAlias(_:distinctId:usePeople:andIdentify:completion:)" class="dashAnchor"></a>
                     <a class="token" href="#/s:8Mixpanel0A8InstanceC11createAlias_10distinctId9usePeople11andIdentify10completionySS_SSS2byycSgtF">createAlias(_:<wbr>distinctId:<wbr>usePeople:<wbr>andIdentify:<wbr>completion:<wbr>)</a>
@@ -1220,6 +1346,10 @@ but can be used to merge two IDs in scenarios where identify() would fail</p>
 <p>You can add multiple id aliases to the existing id</p>
 
 <p><code>mixpanelInstance.createAlias(&quot;Newer ID&quot;, distinctId: mixpanelInstance.distinctId)</code></p>
+
+<p>A hierarchical groups project identifies a user by their company and user id, which an alias
+of one distinct id to another can&rsquo;t express, so this is dropped with an error log there. Use
+<code>identify(identity:)</code> instead.</p>
 
                       </div>
                       <div class="declaration">
@@ -1574,6 +1704,9 @@ Property and group keys must be String objects and the supported value types nee
 MixpanelType can be either String, Int, UInt, Double, Float, Bool, [MixpanelType], [String: MixpanelType], Date, URL, or NSNull.
 If the event is being timed, the timer will stop and be added as a property.</p>
 
+<p>A hierarchical groups project allows one group per group key, so a call with a list
+group value is dropped with an error log there.</p>
+
                       </div>
                       <div class="declaration">
                         <h4>Declaration</h4>
@@ -1652,6 +1785,51 @@ If the event is being timed, the timer will stop and be added as a property.</p>
                           <pre class="highlight swift"><code><span class="kd">public</span> <span class="kd">func</span> <span class="nf">getGroup</span><span class="p">(</span><span class="nv">groupKey</span><span class="p">:</span> <span class="kt">String</span><span class="p">,</span> <span class="nv">groupID</span><span class="p">:</span> <span class="kt"><a href="../Protocols/MixpanelType.html">MixpanelType</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kt"><a href="../Classes/Group.html">Group</a></span></code></pre>
 
                         </div>
+                      </div>
+                    </section>
+                  </div>
+                </li>
+                <li class="item">
+                  <div>
+                    <code>
+                    <a name="/s:8Mixpanel0A8InstanceC10getCompanyAA5GroupCSgyF"></a>
+                    <a name="//apple_ref/swift/Method/getCompany()" class="dashAnchor"></a>
+                    <a class="token" href="#/s:8Mixpanel0A8InstanceC10getCompanyAA5GroupCSgyF">getCompany()</a>
+                    </code>
+                  </div>
+                  <div class="height-container">
+                    <div class="pointer-container"></div>
+                    <section class="section">
+                      <div class="pointer"></div>
+                      <div class="abstract">
+                        <p>Returns the identified user&rsquo;s company profile on a hierarchical groups project, as a <code><a href="../Classes/Group.html">Group</a></code>
+to set properties on. This is <code>getGroup(groupKey: &quot;$company_id&quot;, groupID: companyId)</code> with
+the company from the last <code>identify(identity:)</code>.</p>
+<pre class="highlight swift"><code><span class="n">mixpanel</span><span class="o">.</span><span class="nf">identify</span><span class="p">(</span><span class="nv">identity</span><span class="p">:</span> <span class="kt">MixpanelIdentity</span><span class="p">(</span><span class="nv">userId</span><span class="p">:</span> <span class="s">"user_123"</span><span class="p">,</span> <span class="nv">companyId</span><span class="p">:</span> <span class="s">"acme"</span><span class="p">))</span> <span class="p">{</span>
+    <span class="n">mixpanel</span><span class="o">.</span><span class="nf">getCompany</span><span class="p">()?</span><span class="o">.</span><span class="nf">set</span><span class="p">(</span><span class="nv">property</span><span class="p">:</span> <span class="s">"tier"</span><span class="p">,</span> <span class="nv">to</span><span class="p">:</span> <span class="s">"enterprise"</span><span class="p">)</span>
+<span class="p">}</span>
+</code></pre>
+
+<p>Only for projects that use hierarchical groups, enabled with
+<code><a href="../Classes/MixpanelOptions.html#/s:8Mixpanel0A7OptionsC18hierarchicalGroupsSbvp">MixpanelOptions.hierarchicalGroups</a></code>. On any other project, or before a company is
+identified, this returns nil with an error log.</p>
+
+<p>The company is read when this is called, so a group kept across <code>reset()</code> or a new identify
+still updates the earlier company. <code>identify</code> completes asynchronously, so call this from its
+completion handler, or later, to see a company identified just before.</p>
+
+                      </div>
+                      <div class="declaration">
+                        <h4>Declaration</h4>
+                        <div class="language">
+                          <p class="aside-title">Swift</p>
+                          <pre class="highlight swift"><code><span class="kd">public</span> <span class="kd">func</span> <span class="nf">getCompany</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kt"><a href="../Classes/Group.html">Group</a></span><span class="p">?</span></code></pre>
+
+                        </div>
+                      </div>
+                      <div>
+                        <h4>Return Value</h4>
+                        <p>the identified company&rsquo;s <code><a href="../Classes/Group.html">Group</a></code>, or nil when there is no company</p>
                       </div>
                     </section>
                   </div>
@@ -2083,6 +2261,10 @@ registered.</p>
                       <div class="abstract">
                         <p>Convenience method to set a single group the user belongs to.</p>
 
+<p>On a hierarchical groups project a user belongs to one group per group key, so the group is
+stored as a single value rather than a list, and an array <code>groupID</code> is dropped with an error
+log.</p>
+
                       </div>
                       <div class="declaration">
                         <h4>Declaration</h4>
@@ -2140,6 +2322,9 @@ registered.</p>
                       <div class="pointer"></div>
                       <div class="abstract">
                         <p>Set the groups this user belongs to.</p>
+
+<p>A hierarchical groups project allows one group per group key, so this is dropped with an
+error log there. Use <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC8setGroup8groupKey0E2IDySS_AA0A4Type_ptF">setGroup(groupKey:groupID:)</a></code> instead.</p>
 
                       </div>
                       <div class="declaration">
@@ -2199,6 +2384,9 @@ registered.</p>
                       <div class="abstract">
                         <p>Add a group to this user&rsquo;s membership for a particular group key</p>
 
+<p>A hierarchical groups project allows one group per group key, so this is dropped with an
+error log there. Use <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC8setGroup8groupKey0E2IDySS_AA0A4Type_ptF">setGroup(groupKey:groupID:)</a></code> instead.</p>
+
                       </div>
                       <div class="declaration">
                         <h4>Declaration</h4>
@@ -2256,6 +2444,9 @@ registered.</p>
                       <div class="pointer"></div>
                       <div class="abstract">
                         <p>Remove a group from this user&rsquo;s membership for a particular group key</p>
+
+<p>On a hierarchical groups project this clears the group key when the user belongs to
+<code>groupID</code>, and does nothing otherwise.</p>
 
                       </div>
                       <div class="declaration">
@@ -2350,6 +2541,9 @@ sent to Mixpanel after using this method.</p>
 
 <p>This method will internally track an opt in event to your project.</p>
 
+<p>A distinct ID is not supported on a hierarchical groups project, where it is logged and
+ignored and the user stays opted out. Use <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC13optInTracking8identity10propertiesy0A11SwiftCommon0A8IdentityV_SDySSAA0A4Type_pGSgtF">optInTracking(identity:properties:)</a></code> instead.</p>
+
                       </div>
                       <div class="declaration">
                         <h4>Declaration</h4>
@@ -2372,6 +2566,76 @@ sent to Mixpanel after using this method.</p>
                               <td>
                                 <div>
                                   <p>an optional string to use as the distinct ID for events</p>
+                                </div>
+                              </td>
+                            </tr>
+                            <tr>
+                              <td>
+                                <code>
+                                <em>properties</em>
+                                </code>
+                              </td>
+                              <td>
+                                <div>
+                                  <p>an optional properties dictionary that could be passed to add properties to the opt-in event
+that is sent to Mixpanel</p>
+                                </div>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  </div>
+                </li>
+                <li class="item">
+                  <div>
+                    <code>
+                    <a name="/s:8Mixpanel0A8InstanceC13optInTracking8identity10propertiesy0A11SwiftCommon0A8IdentityV_SDySSAA0A4Type_pGSgtF"></a>
+                    <a name="//apple_ref/swift/Method/optInTracking(identity:properties:)" class="dashAnchor"></a>
+                    <a class="token" href="#/s:8Mixpanel0A8InstanceC13optInTracking8identity10propertiesy0A11SwiftCommon0A8IdentityV_SDySSAA0A4Type_pGSgtF">optInTracking(identity:<wbr>properties:<wbr>)</a>
+                    </code>
+                  </div>
+                  <div class="height-container">
+                    <div class="pointer-container"></div>
+                    <section class="section">
+                      <div class="pointer"></div>
+                      <div class="abstract">
+                        <p>Opt in tracking and identify the user.</p>
+
+<p>Use this method to opt in an already opted out user from tracking and identify them. People
+updates and track calls will be sent to Mixpanel after using this method.</p>
+
+<p>This method will internally track an opt in event to your project.</p>
+
+<p>Opting out clears the user&rsquo;s identity, so on a hierarchical groups project use this to opt
+back in with the user&rsquo;s company: the opt-in event and every event after it carry the user
+and company, which <code><a href="../Classes/MixpanelInstance.html#/s:8Mixpanel0A8InstanceC13optInTracking10distinctId10propertiesySSSg_SDySSAA0A4Type_pGSgtF">optInTracking(distinctId:properties:)</a></code> can&rsquo;t express.</p>
+
+                      </div>
+                      <div class="declaration">
+                        <h4>Declaration</h4>
+                        <div class="language">
+                          <p class="aside-title">Swift</p>
+                          <pre class="highlight swift"><code><span class="kd">public</span> <span class="kd">func</span> <span class="nf">optInTracking</span><span class="p">(</span><span class="nv">identity</span><span class="p">:</span> <span class="kt"><a href="../Typealiases.html#/s:8Mixpanel0A8Identitya">MixpanelIdentity</a></span><span class="p">,</span> <span class="nv">properties</span><span class="p">:</span> <span class="kt"><a href="../Typealiases.html#/s:8Mixpanel10Propertiesa">Properties</a></span><span class="p">?</span> <span class="o">=</span> <span class="kc">nil</span><span class="p">)</span></code></pre>
+
+                        </div>
+                      </div>
+                      <div>
+                        <h4>Parameters</h4>
+                        <table class="graybox">
+                          <tbody>
+                            <tr>
+                              <td>
+                                <code>
+                                <em>identity</em>
+                                </code>
+                              </td>
+                              <td>
+                                <div>
+                                  <p>the user, and on a hierarchical groups project their company. This
+calls <code>identify(identity:)</code>. An identity <code>identify(identity:)</code> would refuse is logged, and the
+user stays opted out.</p>
                                 </div>
                               </td>
                             </tr>
@@ -2430,7 +2694,7 @@ that is sent to Mixpanel</p>
           </section>
         </section>
         <section id="footer">
-          <p>&copy; 2026 <a class="link" href="http://mixpanel.com" target="_blank" rel="external noopener">Mixpanel</a>. All rights reserved. (Last updated: 2026-11-20)</p>
+          <p>&copy; 2026 <a class="link" href="http://mixpanel.com" target="_blank" rel="external noopener">Mixpanel</a>. All rights reserved. (Last updated: 2026-12-01)</p>
           <p>Generated by <a class="link" href="https://github.com/realm/jazzy" target="_blank" rel="external noopener">jazzy ♪♫ v0.15.5</a>, a <a class="link" href="https://realm.io" target="_blank" rel="external noopener">Realm</a> project.</p>
         </section>
       </article>

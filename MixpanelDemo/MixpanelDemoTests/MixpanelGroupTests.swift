@@ -149,4 +149,18 @@ class MixpanelGroupTests: MixpanelBaseTests {
         XCTAssertTrue(p.isEmpty, "incorrect group properties: \(p)")
         removeDBfile(testMixpanel.apiToken)
     }
+
+    func testGetGroupSetsFlushDelegate() {
+        let testMixpanel = Mixpanel.initialize(
+            token: randomId(), trackAutomaticEvents: true, flushInterval: 60)
+        // Group relies on its delegate for the immediate flush in app extensions
+        let group = testMixpanel.getGroup(groupKey: "test_key", groupID: "test_id")
+        XCTAssertTrue(group.delegate === testMixpanel)
+        // "a_b" + "c" and "a" + "b_c" share the map key "a_b_c", so this takes the collision path
+        _ = testMixpanel.getGroup(groupKey: "a_b", groupID: "c")
+        let collided = testMixpanel.getGroup(groupKey: "a", groupID: "b_c")
+        XCTAssertEqual(collided.groupKey, "a")
+        XCTAssertTrue(collided.delegate === testMixpanel)
+        removeDBfile(testMixpanel.apiToken)
+    }
 }

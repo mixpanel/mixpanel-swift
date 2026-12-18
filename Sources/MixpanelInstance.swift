@@ -1834,6 +1834,7 @@ extension MixpanelInstance {
                     metadata: sessionMetadata,
                     mixpanelPersistence: mixpanelPersistence,
                     mixpanelInstance: self)
+                groups[key]?.delegate = self
                 groupsShadow = groups
             }
             return groupsShadow[key]!
@@ -1851,6 +1852,7 @@ extension MixpanelInstance {
                 metadata: sessionMetadata,
                 mixpanelPersistence: mixpanelPersistence,
                 mixpanelInstance: self)
+            newGroup.delegate = self
             readWriteLock.write {
                 groups[key] = newGroup
             }

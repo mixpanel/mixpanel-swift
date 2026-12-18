@@ -128,8 +128,9 @@ class AutomaticProperties {
 
     class func deviceModel() -> String {
         var modelCode: String = "Unknown"
-        if AutomaticProperties.isiOSAppOnMac() {
-            // iOS App Running on Apple Silicon Mac
+        if AutomaticProperties.isRunningOnMac() {
+            // On a Mac, uname's machine field is the CPU architecture (e.g. "arm64"),
+            // so read the model identifier (e.g. "MacBookPro18,1") instead.
             var size = 0
             sysctlbyname("hw.model", nil, &size, nil, 0)
             var model = [CChar](repeating: 0, count: size)
@@ -173,6 +174,14 @@ class AutomaticProperties {
 
     class func isiOSAppOnMac() -> Bool {
         return ProcessInfo.processInfo.isiOSAppOnMac
+    }
+
+    class func isRunningOnMac() -> Bool {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        return true
+        #else
+        return isiOSAppOnMac()
+        #endif
     }
 
     class func libVersion() -> String {

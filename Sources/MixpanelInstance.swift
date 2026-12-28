@@ -2359,9 +2359,10 @@ extension MixpanelInstance {
        This method is used to opt out tracking. This causes all events and people request no longer
        to be sent back to the Mixpanel server.
 
-       Events and profile updates that are queued but not sent yet are dropped. If the current
-       user is identified, a `$delete` for their Mixpanel People profile is then sent right away.
-       If it cannot be sent, it stays queued and later flushes send it.
+       People and group updates that are queued but not sent yet are dropped. Queued events are
+       kept, and are sent if the user opts in again. If the current user is identified, a `$delete`
+       for their Mixpanel People profile is then sent right away. If it cannot be sent, it stays
+       queued and later flushes send it.
        */
     public func optOutTracking() {
         optOutTracking(deleteProfile: true)

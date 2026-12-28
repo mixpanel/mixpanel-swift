@@ -774,6 +774,8 @@ class MixpanelOptOutTests: MixpanelBaseTests {
             token: token, flushInterval: 0,
             serverURL: "https://\(OptOutRecordingURLProtocol.host)")
         testMixpanel.identify(distinctId: "user-b")
+        testMixpanel.track(event: "queued event")
+        testMixpanel.people.set(property: "plan", to: "pro")
         waitForTrackingQueue(testMixpanel)
         XCTAssertNil(MixpanelPersistence.loadOptOutStatusFlag(instanceName: token))
 
@@ -788,6 +790,12 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         XCTAssertFalse(
             OptOutRecordingURLProtocol.bodies(path: "/engage").contains { $0.contains("\"$delete\"") },
             "the default opt-out must not send a $delete")
+        XCTAssertTrue(
+            eventQueue(token: token).contains { $0["event"] as? String == "queued event" },
+            "the default opt-out must keep queued events")
+        XCTAssertTrue(
+            peopleQueue(token: token).contains { $0["$set"] != nil },
+            "the default opt-out must keep queued people updates")
         removeDBfile(token)
     }
 }

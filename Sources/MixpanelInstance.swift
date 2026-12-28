@@ -2369,7 +2369,7 @@ extension MixpanelInstance {
 
     /// - parameter deleteProfile: false for the opt-out that `optOutTrackingByDefault` applies at
     ///   init. That one is not the user's choice, so it must not delete the profile of a user who
-    ///   is still identified from an earlier launch.
+    ///   is still identified from an earlier launch, or drop what is queued.
     func optOutTracking(deleteProfile: Bool) {
         trackingQueue.async { [weak self] in
             guard let self = self else { return }
@@ -2380,14 +2380,13 @@ extension MixpanelInstance {
             // As Android does, drop everything queued and not sent yet, so the $delete below is the
             // only row sent after opt-out. On a hierarchical groups project this also keeps shared
             // company and team updates in the groups queue from being uploaded after opt-out.
-            // Skip it when already opted out (a repeat call, or init with optOutTrackingByDefault):
-            // nothing is queued while opted out except a $delete that has not been sent yet, and
-            // the identity is already cleared, so it could not be queued again.
-            if !self.hasOptedOutTracking() {
+            // Skip it when already opted out: a $delete that has not been sent yet may be queued,
+            // and the identity is already cleared, so it could not be queued again.
+            if deleteProfile && !self.hasOptedOutTracking() {
                 self.mixpanelPersistence.removeAllEntities()
             }
             if !deleteProfile {
-                // Init-time default opt-out: no $delete.
+                // Init-time default opt-out: no $delete, and the queues are kept.
             } else if self.hierarchicalGroups {
                 // Delete the user profile while the identity is still known. Never delete the
                 // company or team group profiles, which other users share.

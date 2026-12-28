@@ -399,7 +399,6 @@ open class MixpanelInstance: CustomDebugStringConvertible, FlushDelegate, AEDele
     private var isFlushing = false
     private var hasPendingFlush = false
     private var pendingFlushCompletion: (() -> Void)?
-    private var hasPendingOptOutPeopleFlush = false
 
     var optOutStatus: Bool?
     var useUniqueDistinctId: Bool
@@ -1579,18 +1578,6 @@ extension MixpanelInstance {
        - parameter completion: an optional completion handler for when the flush has completed.
        */
     public func flush(performFullFlush: Bool = false, completion: (() -> Void)? = nil) {
-        if hasOptedOutTracking() {
-            // Opted out: send only a `$delete` that optOutTracking() queued and that could not be
-            // sent yet (offline, or a failed request). Android's background sender retries it the
-            // same way.
-            trackingQueue.async { [weak self] in
-                self?.flushPeopleAfterOptOut()
-            }
-            if let completion = completion {
-                DispatchQueue.main.async(execute: completion)
-            }
-            return
-        }
         trackingQueue.async { [weak self, completion] in
             guard let self = self else {
                 if let completion = completion {
@@ -1617,6 +1604,10 @@ extension MixpanelInstance {
 
     /// Must be called on `trackingQueue`.
     private func startFlushPass(completion: (() -> Void)?) {
+        if hasOptedOutTracking() {
+            flushPeopleAfterOptOut(completion: completion)
+            return
+        }
         if let shouldFlush = delegate?.mixpanelWillFlush(self), !shouldFlush {
             finishFlushPass(completion: completion)
             return
@@ -1636,34 +1627,24 @@ extension MixpanelInstance {
             let pendingCompletion = pendingFlushCompletion
             pendingFlushCompletion = nil
             startFlushPass(completion: pendingCompletion)
-        } else if hasPendingOptOutPeopleFlush {
-            hasPendingOptOutPeopleFlush = false
-            flushPeopleAfterOptOut()
         }
     }
 
-    /// Sends the people queue once although tracking is opted out, so the `$delete` that
-    /// `optOutTracking()` queued reaches Mixpanel. `optOutTracking()` empties every queue first,
-    /// so that `$delete` is the only row sent. On a hierarchical groups project the user profile
-    /// lives in the groups queue, so that is sent instead. Must be called on `trackingQueue`.
-    private func flushPeopleAfterOptOut() {
-        // Only when the queue holds nothing but `$delete` rows. Older SDK versions kept other
-        // profile updates queued on opt-out; those stay unsent while opted out, as before.
-        // Also skips an empty queue, so mixpanelWillFlush isn't called on every timer tick.
+    /// While opted out, sends only the `$delete` that `optOutTracking()` queued, and retries it if it
+    /// could not be sent (offline, or a failed request). Android's background sender does the same.
+    /// On a hierarchical groups project the user profile lives in the groups queue, so that is sent
+    /// instead. Must be called on `trackingQueue`.
+    private func flushPeopleAfterOptOut(completion: (() -> Void)?) {
         let type: FlushType = hierarchicalGroups ? .groups : .people
-        let queued = mixpanelPersistence.loadEntitiesInBatch(type: persistenceTypeFromFlushType(type))
-        if queued.isEmpty || queued.contains(where: { $0["$delete"] == nil }) {
-            return
-        }
-        if isFlushing {
-            hasPendingOptOutPeopleFlush = true
-            return
-        }
-        if let shouldFlush = delegate?.mixpanelWillFlush(self), !shouldFlush {
+        // Check the next row first, so mixpanelWillFlush isn't called when there is nothing to send.
+        let next = mixpanelPersistence.loadEntitiesInBatch(
+            type: persistenceTypeFromFlushType(type), batchSize: 1)
+        guard next.first?["$delete"] != nil, delegate?.mixpanelWillFlush(self) ?? true else {
+            finishFlushPass(completion: completion)
             return
         }
         isFlushing = true
-        flushNextBatch([type], ignoringOptOut: true, completion: nil)
+        flushNextBatch([type], ignoringOptOut: true, completion: completion)
     }
 
     /// Reads one batch of the first remaining type on `trackingQueue`, sends it on `networkQueue`,
@@ -1683,6 +1664,11 @@ extension MixpanelInstance {
         if batch.isEmpty {
             MixpanelLogger.info(message: "No records found for \(type), moving to the next type")
             flushNextBatch(types.dropFirst(), ignoringOptOut: ignoringOptOut, completion: completion)
+            return
+        }
+        if ignoringOptOut && batch.contains(where: { $0["$delete"] == nil }) {
+            // Older SDK versions kept other profile updates queued on opt-out. Those stay unsent.
+            finishFlushPass(completion: completion)
             return
         }
         let ids: [Int32] = batch.map { ($0["id"] as? Int32) ?? 0 }
@@ -2442,7 +2428,7 @@ extension MixpanelInstance {
                 MixpanelPersistence.saveOptOutStatusFlag(value: self.optOutStatus!, instanceName: self.name)
             }
             if queuedProfileDelete {
-                self.flushPeopleAfterOptOut()
+                self.flush()
             }
 
             // Identity just changed (distinctId was regenerated above). Clear in-memory feature

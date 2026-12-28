@@ -1785,4 +1785,60 @@ class MixpanelFlushLoopTests: MixpanelBaseTests {
         XCTAssertTrue(eventQueue(token: testMixpanel.apiToken).isEmpty, "no row should be stranded")
         removeDBfile(testMixpanel.apiToken)
     }
+
+    func testOptOutDeletesProfileImmediately() {
+        let testMixpanel = makeOptedOutUser()
+
+        let people = FlushRecordingURLProtocol.batches(pathContaining: "engage").flatMap { $0 }
+        XCTAssertEqual(people.count, 1)
+        XCTAssertNotNil(people.first?["$delete"])
+        XCTAssertEqual(people.first?["$distinct_id"] as? String, "user-1")
+
+        testMixpanel.optInTracking()
+        testMixpanel.identify(distinctId: "user-2")
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(
+            peopleQueue(token: testMixpanel.apiToken).isEmpty, "user-2 should not be deleted")
+        removeDBfile(testMixpanel.apiToken)
+    }
+
+    func testFailedOptOutDeleteStaysWithOptedOutUser() {
+        FlushRecordingURLProtocol.reset(statusCode: 500)
+        let testMixpanel = makeOptedOutUser()
+
+        testMixpanel.optInTracking()
+        testMixpanel.identify(distinctId: "user-2")
+        waitForTrackingQueue(testMixpanel)
+        let people = peopleQueue(token: testMixpanel.apiToken)
+        XCTAssertEqual(people.map { $0["$distinct_id"] as? String }, ["user-1"])
+        removeDBfile(testMixpanel.apiToken)
+    }
+
+    func testDefaultOptOutAtLaunchDoesNotDeleteProfile() {
+        let token = makeInstance().apiToken
+        let firstLaunch = Mixpanel.getInstance(name: token)!
+        firstLaunch.identify(distinctId: "user-1")
+        waitForTrackingQueue(firstLaunch)
+        Mixpanel.removeInstance(name: token)
+
+        let secondLaunch = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            optOutTrackingByDefault: true,
+            serverURL: "https://\(FlushRecordingURLProtocol.host)")
+        waitForTrackingQueue(secondLaunch)
+
+        XCTAssertTrue(secondLaunch.hasOptedOutTracking())
+        XCTAssertTrue(FlushRecordingURLProtocol.batches(pathContaining: "engage").isEmpty)
+        XCTAssertTrue(peopleQueue(token: token).isEmpty)
+        removeDBfile(token)
+    }
+
+    private func makeOptedOutUser() -> MixpanelInstance {
+        let testMixpanel = makeInstance()
+        testMixpanel.identify(distinctId: "user-1")
+        waitForTrackingQueue(testMixpanel)
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        return testMixpanel
+    }
 }

@@ -441,6 +441,25 @@ class MixpanelOptOutTests: MixpanelBaseTests {
 
     // MARK: - Existing Tests
 
+    func testResetKeepsOptOutStatusAcrossLaunches() {
+        for optedOut in [true, false] {
+            let token = randomId()
+            let testMixpanel = Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+            if optedOut {
+                testMixpanel.optOutTracking()
+            } else {
+                testMixpanel.optInTracking()
+            }
+            testMixpanel.reset()
+            waitForTrackingQueue(testMixpanel)
+
+            XCTAssertEqual(
+                MixpanelPersistence.loadOptOutStatusFlag(instanceName: token), optedOut,
+                "reset should not change the stored opt-out status")
+            removeDBfile(token)
+        }
+    }
+
     func testOptOutWillSkipFlushEvent() {
         let testMixpanel = Mixpanel.initialize(
             token: randomId(), trackAutomaticEvents: true, optOutTrackingByDefault: true)

@@ -616,7 +616,7 @@ open class MixpanelInstance: CustomDebugStringConvertible, FlushDelegate, AEDele
         // note: we don't override opt out persistence here since opt-out default state is often
         // used as an initial state while GDPR information is being collected
         if optOutTrackingByDefault && (hasOptedOutTracking() || optOutStatus == nil) {
-            optOutTracking()
+            optOutTracking(deleteProfile: false)
         }
 
         flushInstance.flushInterval = flushInterval
@@ -1694,8 +1694,8 @@ extension MixpanelInstance {
     }
 
     /// Must be called on `networkQueue`.
-    func sendBatch(_ batch: Queue, type: FlushType) -> FlushBatchResult {
-        if hasOptedOutTracking() {
+    func sendBatch(_ batch: Queue, type: FlushType, ignoringOptOut: Bool = false) -> FlushBatchResult {
+        if hasOptedOutTracking() && !ignoringOptOut {
             return .notAllowed
         }
         let proxyServerResource = proxyServerDelegate?.mixpanelResourceForProxyServer(name)
@@ -2327,6 +2327,29 @@ extension MixpanelInstance {
         }
     }
 
+    /// Sends the profile delete directly, because a regular flush stops once the opt-out takes
+    /// effect. If it cannot be sent, it is queued under the opted-out user's id.
+    /// Must be called on `trackingQueue`.
+    private func deleteProfileOnOptOut(distinctId: String) {
+        let record: InternalProperties = [
+            "$token": apiToken,
+            "$time": round(Date().timeIntervalSince1970 * 1000),
+            "$distinct_id": distinctId,
+            "$delete": InternalProperties(),
+        ]
+        let shouldFlush = delegate?.mixpanelWillFlush(self) ?? true
+        networkQueue.async { [weak self] in
+            guard let self = self else { return }
+            if shouldFlush, self.sendBatch([record], type: .people, ignoringOptOut: true) == .sent {
+                return
+            }
+            self.trackingQueue.async {
+                self.mixpanelPersistence.saveEntity(
+                    record, type: .people, flag: !PersistenceConstant.unIdentifiedFlag)
+            }
+        }
+    }
+
     /**
        Opt out tracking.
 
@@ -2334,6 +2357,12 @@ extension MixpanelInstance {
        to be sent back to the Mixpanel server.
        */
     public func optOutTracking() {
+        optOutTracking(deleteProfile: true)
+    }
+
+    /// - parameter deleteProfile: false for the default opt-out at launch, which isn't the user's
+    ///   choice and so must not delete the profile of a user identified in an earlier launch.
+    private func optOutTracking(deleteProfile: Bool) {
         trackingQueue.async { [weak self] in
             guard let self = self else { return }
             if self.hierarchicalGroups {
@@ -2343,15 +2372,13 @@ extension MixpanelInstance {
                 // Delete the user profile while the identity is still known. Never delete the
                 // company or team group profiles, which other users share.
                 let identity = self.identity
-                if let userId = identity.userId, let companyId = identity.companyId {
+                if deleteProfile, let userId = identity.userId, let companyId = identity.companyId {
                     self.people.saveHierarchicalGroupsRecord(
                         "$delete", properties: [:], userId: userId, companyId: companyId)
                     self.flush()
                 }
-            } else if self.people.distinctId != nil {
-                self.people.deleteUser()
-                self.people.clearCharges()
-                self.flush()
+            } else if deleteProfile, let distinctId = self.people.distinctId {
+                self.deleteProfileOnOptOut(distinctId: distinctId)
             }
             // Call the deviceIdProvider outside the lock: it may read distinctId, which takes it.
             let deviceId = self.defaultDeviceId()

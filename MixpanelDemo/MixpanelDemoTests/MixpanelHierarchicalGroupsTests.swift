@@ -644,14 +644,14 @@ class MixpanelHierarchicalGroupsTests: MixpanelBaseTests {
         mixpanel.optOutTracking()
         waitForTrackingQueue(mixpanel)
 
-        // As on Android, opting out empties the queues before queuing the user's $delete, so the
-        // shared company update queued in the same groups queue is never sent after opt-out.
+        // Opting out drops the queued updates before queuing the user's $delete, so the shared
+        // company update queued in the same groups queue is never sent after opt-out.
         let groups = self.groups(mixpanel)
         XCTAssertEqual(groups.count, 1)
         XCTAssertNotNil(groups[0]["$delete"])
         XCTAssertEqual(groups[0]["$group_key"] as? String, "$user_id")
         XCTAssertEqual(groups[0]["$group_id"] as? String, "user_123")
-        XCTAssertEqual(countEvents(mixpanel, "before opt-out"), 0)
+        XCTAssertEqual(countEvents(mixpanel, "before opt-out"), 1, "queued events are kept")
     }
 
     func testRepeatedOptOutKeepsUnsentUserDelete() {

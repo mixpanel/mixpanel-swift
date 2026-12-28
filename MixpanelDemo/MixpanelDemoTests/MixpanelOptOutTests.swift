@@ -314,7 +314,7 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         removeDBfile(testMixpanel.apiToken)
     }
 
-    func testEventsTrackedBeforeOptOutAreDropped() {
+    func testEventBeingTrackedBeforeOptOutShouldNotBeCleared() {
         let testMixpanel = Mixpanel.initialize(token: randomId(), trackAutomaticEvents: true)
         waitForAsyncTasks()
         testMixpanel.track(event: "a normal event")
@@ -323,8 +323,8 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         testMixpanel.optOutTracking()
         waitForTrackingQueue(testMixpanel)
         XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).isEmpty,
-            "Opting out drops events that were queued but not sent, as on Android")
+            eventQueue(token: testMixpanel.apiToken).count == 2,
+            "When opted out, any events tracked before opted out should not be cleared")
         removeDBfile(testMixpanel.apiToken)
     }
 
@@ -720,17 +720,13 @@ class MixpanelOptOutTests: MixpanelBaseTests {
 
         testMixpanel.optOutTracking()
         waitForTrackingQueue(testMixpanel)
-        XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).isEmpty,
-            "Opting out drops events that were queued but not sent, as on Android")
 
-        testMixpanel.track(event: "after opt-out")
         testMixpanel.flush()
         waitForTrackingQueue(testMixpanel)
 
         XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).isEmpty,
-            "When opted out, events should not be queued or flushed")
+            eventQueue(token: testMixpanel.apiToken).count == 2,
+            "When opted out, events should not be flushed")
         removeDBfile(testMixpanel.apiToken)
     }
 

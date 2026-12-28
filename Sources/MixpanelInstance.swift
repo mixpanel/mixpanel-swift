@@ -2377,13 +2377,14 @@ extension MixpanelInstance {
             // It is sent by flushPeopleAfterOptOut() once the opt-out flag is set. It must be the
             // last people update for this user: a later $set would create the profile again.
             var queuedProfileDelete = false
-            // As Android does, drop everything queued and not sent yet, so the $delete below is the
-            // only row sent after opt-out. On a hierarchical groups project this also keeps shared
-            // company and team updates in the groups queue from being uploaded after opt-out.
+            // Drop the people and group updates not sent yet, so the $delete below is the only row
+            // sent after opt-out. On a hierarchical groups project this also keeps shared company
+            // and team updates in the groups queue from being uploaded after opt-out. Queued events
+            // are kept, and are sent if the user opts in again.
             // Skip it when already opted out: a $delete that has not been sent yet may be queued,
             // and the identity is already cleared, so it could not be queued again.
             if deleteProfile && !self.hasOptedOutTracking() {
-                self.mixpanelPersistence.removeAllEntities()
+                self.mixpanelPersistence.removeAllProfileUpdates()
             }
             if !deleteProfile {
                 // Init-time default opt-out: no $delete, and the queues are kept.

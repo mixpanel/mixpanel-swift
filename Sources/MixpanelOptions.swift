@@ -299,6 +299,14 @@ public class MixpanelOptions {
     /// ```
     public let hierarchicalGroups: Bool
 
+    /// Whether Mixpanel uses the client IP address to work out the user's location. Defaults to
+    /// `true`.
+    ///
+    /// Set this to `false` here, rather than through
+    /// ``MixpanelInstance/useIPAddressForGeoLocation`` after initializing, so it also covers events
+    /// queued by an earlier launch, which are sent as soon as the SDK initializes.
+    public let useIPAddressForGeoLocation: Bool
+
     public init(
         token: String,
         flushInterval: Double = 60,
@@ -316,7 +324,8 @@ public class MixpanelOptions {
         featureFlagOptions: FeatureFlagOptions? = nil,
         excludeProperties: Set<String> = [],
         autocaptureOptions: AutocaptureOptions? = nil,
-        hierarchicalGroups: Bool = false
+        hierarchicalGroups: Bool = false,
+        useIPAddressForGeoLocation: Bool = true
     ) {
         self.token = token
         self.flushInterval = flushInterval
@@ -331,6 +340,7 @@ public class MixpanelOptions {
         self.deviceIdProvider = deviceIdProvider
         self.excludeProperties = excludeProperties
         self.hierarchicalGroups = hierarchicalGroups
+        self.useIPAddressForGeoLocation = useIPAddressForGeoLocation
         #if os(iOS)
         self.autocaptureOptions = autocaptureOptions
         #else

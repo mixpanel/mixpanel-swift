@@ -1084,3 +1084,96 @@ class MixpanelDemoTests: MixpanelBaseTests {
     }
 
 }
+
+/// Records the path and query of every request sent to `host`, without touching the network.
+private class RequestRecordingURLProtocol: URLProtocol {
+    static let host = "geolocation-test.mixpanel.com"
+    private static let lock = NSLock()
+    private static var recorded: [URL] = []
+
+    static func reset() {
+        lock.lock()
+        recorded = []
+        lock.unlock()
+    }
+
+    static func queries(pathContaining fragment: String) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded.filter { $0.path.contains(fragment) }.map { $0.query ?? "" }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        return request.url?.host == host
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        return request
+    }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        RequestRecordingURLProtocol.lock.lock()
+        RequestRecordingURLProtocol.recorded.append(url)
+        RequestRecordingURLProtocol.lock.unlock()
+
+        let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: "1".data(using: .utf8)!)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+class MixpanelGeoLocationTests: MixpanelBaseTests {
+
+    override func setUp() {
+        super.setUp()
+        RequestRecordingURLProtocol.reset()
+        URLProtocol.registerClass(RequestRecordingURLProtocol.self)
+    }
+
+    override func tearDown() {
+        URLProtocol.unregisterClass(RequestRecordingURLProtocol.self)
+        RequestRecordingURLProtocol.reset()
+        super.tearDown()
+    }
+
+    func testGeoLocationOptionAppliesToFirstFlush() {
+        let queries = trackQueriesAfterRelaunch { token, serverURL in
+            MixpanelOptions(token: token, serverURL: serverURL, useIPAddressForGeoLocation: false)
+        }
+        XCTAssertEqual(queries, ["ip=0"], "events from an earlier launch should be sent with ip=0")
+    }
+
+    func testGeoLocationIsOnByDefault() {
+        let queries = trackQueriesAfterRelaunch { token, serverURL in
+            MixpanelOptions(token: token, serverURL: serverURL)
+        }
+        XCTAssertEqual(queries, ["ip=1"])
+    }
+
+    /// Queues an event, relaunches with `options`, and returns the query of every `/track` request.
+    private func trackQueriesAfterRelaunch(
+        options: (_ token: String, _ serverURL: String) -> MixpanelOptions
+    ) -> [String] {
+        let token = randomId()
+        let serverURL = "https://\(RequestRecordingURLProtocol.host)"
+        // flushInterval 0 keeps the event queued for the next launch.
+        let firstLaunch = MixpanelInstance(
+            options: MixpanelOptions(token: token, flushInterval: 0, serverURL: serverURL))
+        firstLaunch.track(event: "queued")
+        waitForTrackingQueue(firstLaunch)
+        firstLaunch.mixpanelPersistence.closeDB()
+
+        // Mixpanel.initialize would return the first instance, so create the second one directly.
+        let secondLaunch = MixpanelInstance(options: options(token, serverURL))
+        let flushed = expectation(description: "flush completed")
+        secondLaunch.flush { flushed.fulfill() }
+        wait(for: [flushed], timeout: 30)
+        removeDBfile(secondLaunch)
+        return RequestRecordingURLProtocol.queries(pathContaining: "track")
+    }
+}

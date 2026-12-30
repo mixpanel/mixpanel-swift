@@ -49,6 +49,11 @@ open class Group {
         let epochMilliseconds = round(Date().timeIntervalSince1970 * 1000)
 
         serialQueue.async {
+            // Check again: an optOutTracking() called just before this update has run by now. The
+            // update would otherwise stop the $delete queued there from being sent.
+            if self.mixpanelInstance?.hasOptedOutTracking() ?? false {
+                return
+            }
             // Hierarchical groups require $company_id at the top level of every /groups write
             var companyId: MixpanelType?
             if let mixpanelInstance = self.mixpanelInstance, mixpanelInstance.hierarchicalGroups {

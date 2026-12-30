@@ -249,10 +249,25 @@ class MixpanelPersistence {
         mpdb.deleteRows(.people, flag: PersistenceConstant.unIdentifiedFlag)
     }
 
-    /// Drops every queued people and group update that hasn't been sent yet. Events are kept.
-    func removeAllProfileUpdates() {
-        mpdb.deleteRows(.people, isDeleteAll: true)
-        mpdb.deleteRows(.groups, isDeleteAll: true)
+    /// Drops the queued people and group updates that haven't been sent yet, except a `$delete`,
+    /// which may be left from an earlier opt-out. Events are kept.
+    func removeProfileUpdatesExceptDeletes() {
+        removeUnidentifiedPeople()
+        for type in [PersistenceType.people, .groups] {
+            // Works in pages, like `identifyPeople`. Kept rows stay ahead of the unread ones.
+            var kept = 0
+            while true {
+                let rows = mpdb.readRows(type, numRows: APIConstants.maxBatchSize, offset: kept)
+                if rows.isEmpty {
+                    break
+                }
+                let ids = rows.filter { $0["$delete"] == nil }.compactMap { $0["id"] as? Int32 }
+                if !ids.isEmpty {
+                    mpdb.deleteRows(type, ids: ids)
+                }
+                kept += rows.count - ids.count
+            }
+        }
     }
 
     static func saveOptOutStatusFlag(value: Bool, instanceName: String) {

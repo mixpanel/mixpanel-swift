@@ -672,6 +672,43 @@ class MixpanelHierarchicalGroupsTests: MixpanelBaseTests {
         XCTAssertEqual(groups[0]["$group_id"] as? String, "user_123")
     }
 
+    func testSecondOptOutKeepsUnsentUserDelete() {
+        let mixpanel = newApi(true)
+        identify(mixpanel, "user_123", "acme")
+        mixpanel.optOutTracking()
+        mixpanel.optInTracking()
+        waitForTrackingQueue(mixpanel)
+        identify(mixpanel, "user_456", "acme")
+        mixpanel.getCompany()?.set(property: "tier", to: "enterprise")
+        waitForTrackingQueue(mixpanel)
+        XCTAssertEqual(groups(mixpanel).count, 2, "the $delete and the company update are queued")
+
+        mixpanel.optOutTracking()
+        waitForTrackingQueue(mixpanel)
+
+        let groups = self.groups(mixpanel)
+        XCTAssertTrue(groups.allSatisfy { $0["$delete"] != nil })
+        XCTAssertEqual(groups.map { $0["$group_id"] as? String }, ["user_123", "user_456"])
+    }
+
+    func testGroupUpdateRightAfterOptOutIsDropped() {
+        let mixpanel = newApi(true)
+        identify(mixpanel, "user_123", "acme")
+        waitForTrackingQueue(mixpanel)
+        let company = mixpanel.getCompany()
+
+        // Hold the queue, so the update is made before the opt-out has run.
+        mixpanel.trackingQueue.async { Thread.sleep(forTimeInterval: 0.3) }
+        mixpanel.optOutTracking()
+        company?.set(property: "tier", to: "enterprise")
+        waitForTrackingQueue(mixpanel)
+
+        // The company update would stop the user's $delete from being sent.
+        let groups = self.groups(mixpanel)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertNotNil(groups.first?["$delete"])
+    }
+
     func testOptOutBeforeIdentifyDropsQueuedPeopleUpdates() {
         let mixpanel = newApi(true)
         mixpanel.people.set(property: "plan", to: "pro")

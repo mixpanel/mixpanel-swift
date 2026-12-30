@@ -756,6 +756,32 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         removeDBfile(token)
     }
 
+    func testSecondOptOutKeepsUnsentDeleteOfEarlierUser() {
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // mixpanelWillFlush is false: the $delete can't be sent
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        testMixpanel.optInTracking()
+        waitForTrackingQueue(testMixpanel)
+        testMixpanel.identify(distinctId: "user-b")
+        for i in 0..<60 {  // more than one page of 50
+            testMixpanel.people.set(property: "count", to: i)
+        }
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(peopleQueue(token: token).filter { $0["$set"] != nil }.count, 60)
+
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertEqual(
+            queuedDeletes(token).map { $0["$distinct_id"] as? String }, ["user-a", "user-b"])
+        XCTAssertEqual(peopleQueue(token: token).count, 2, "the unsent $set updates are dropped")
+        removeDBfile(token)
+    }
+
     func testFlushWhileOptedOutSendsUnsentDelete() {
         OptOutRecordingURLProtocol.reset()
         URLProtocol.registerClass(OptOutRecordingURLProtocol.self)

@@ -691,6 +691,21 @@ class MixpanelHierarchicalGroupsTests: MixpanelBaseTests {
         XCTAssertEqual(groups.map { $0["$group_id"] as? String }, ["user_123", "user_456"])
     }
 
+    func testOptOutDropsUnsentDeleteOfSharedGroup() {
+        let mixpanel = newApi(true)
+        identify(mixpanel, "user_123", "acme")
+        mixpanel.getCompany()?.deleteGroup()
+        waitForTrackingQueue(mixpanel)
+        XCTAssertEqual(groups(mixpanel).count, 1, "the company's $delete is queued")
+
+        mixpanel.optOutTracking()
+        waitForTrackingQueue(mixpanel)
+
+        let groups = self.groups(mixpanel)
+        XCTAssertEqual(groups.map { $0["$group_key"] as? String }, ["$user_id"])
+        XCTAssertNotNil(groups.first?["$delete"])
+    }
+
     func testGroupUpdateRightAfterOptOutIsDropped() {
         let mixpanel = newApi(true)
         identify(mixpanel, "user_123", "acme")

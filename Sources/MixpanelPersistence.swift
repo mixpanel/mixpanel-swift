@@ -265,8 +265,15 @@ class MixpanelPersistence {
             .set(lastRowIds, forKey: optOutLastRowIdsKey)
     }
 
-    /// Deletes the marked data that is still unsent, except a `$delete`, which later flushes retry.
-    /// Data queued after the mark, once the user has opted in again, is kept.
+    /// On a hierarchical groups project, a user profile is a group profile keyed by `$user_id`.
+    private func isUserProfileDelete(_ row: InternalProperties) -> Bool {
+        let groupKey = row["$group_key"] as? String
+        return row["$delete"] != nil && (groupKey == nil || groupKey == userIdKey)
+    }
+
+    /// Deletes the marked data that is still unsent, except the `$delete` of a user profile, which
+    /// later flushes retry. Data queued after the mark, once the user has opted in again, is
+    /// kept.
     func removeDataMarkedAtOptOut() {
         let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName)
         guard let lastRowIds = defaults?.dictionary(forKey: optOutLastRowIdsKey) as? [String: Int] else {
@@ -281,7 +288,7 @@ class MixpanelPersistence {
                 if rows.isEmpty {
                     break
                 }
-                let ids = rows.filter { $0["$delete"] == nil }
+                let ids = rows.filter { !isUserProfileDelete($0) }
                     .compactMap { $0["id"] as? Int32 }
                     .filter { $0 <= lastRowId }
                 if !ids.isEmpty {

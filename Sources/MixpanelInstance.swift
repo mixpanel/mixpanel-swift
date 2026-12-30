@@ -2393,7 +2393,7 @@ extension MixpanelInstance {
             var queuedProfileDelete = false
             if deleteProfile {
                 // Delete what is queued, once the flushes requested before this have finished. A
-                // $delete still unsent from an earlier opt-out is kept.
+                // user's $delete still unsent from an earlier opt-out is kept.
                 self.mixpanelPersistence.removeUnidentifiedPeople()
                 self.mixpanelPersistence.markQueuedDataAtOptOut()
                 if !self.hasOptedOutTracking() && self.isFlushing {

@@ -740,7 +740,7 @@ class MixpanelOptOutTests: MixpanelBaseTests {
 
     // MARK: - Flush, then opt out
 
-    private func recordedInstance(_ token: String) -> MixpanelInstance {
+    private func recordedInstance(_ token: String, hierarchicalGroups: Bool = false) -> MixpanelInstance {
         OptOutRecordingURLProtocol.reset()
         URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
         addTeardownBlock {
@@ -748,8 +748,10 @@ class MixpanelOptOutTests: MixpanelBaseTests {
             OptOutRecordingURLProtocol.reset()
         }
         return Mixpanel.initialize(
-            token: token, trackAutomaticEvents: false, flushInterval: 0,
-            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+            options: MixpanelOptions(
+                token: token, flushInterval: 0,
+                serverURL: "https://\(OptOutRecordingURLProtocol.host)", useGzipCompression: false,
+                hierarchicalGroups: hierarchicalGroups))
     }
 
     private func flushAndWait(_ mixpanel: MixpanelInstance) {
@@ -787,6 +789,54 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         assertDeleteIsLastPeopleRecord(distinctId: "user-a")
         XCTAssertTrue(eventQueue(token: token).isEmpty)
         XCTAssertTrue(peopleQueue(token: token).isEmpty)
+        removeDBfile(token)
+    }
+
+    /// The `/groups` records sent, in order, as "<group key> <operation>".
+    private func sentGroupRecords() -> [String] {
+        return OptOutRecordingURLProtocol.bodies(path: "/groups").flatMap { body -> [String] in
+            let records = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
+            return (records ?? []).map { record in
+                let operation = ["$set", "$delete"].first { record[$0] != nil } ?? ""
+                return "\(record["$group_key"] ?? "") \(operation)"
+            }
+        }
+    }
+
+    private func queueHierarchicalGroupsUpdates(_ mixpanel: MixpanelInstance) {
+        mixpanel.identify(identity: MixpanelIdentity(userId: "user-a", companyId: "acme"))
+        waitForTrackingQueue(mixpanel)
+        mixpanel.people.set(property: "plan", to: "pro")
+        mixpanel.getCompany()?.set(property: "tier", to: "gold")
+        mixpanel.getCompany()?.deleteGroup()
+    }
+
+    func testOptOutOnHierarchicalGroupsSendsOnlyTheUserDelete() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token, hierarchicalGroups: true)
+        queueHierarchicalGroupsUpdates(testMixpanel)
+
+        testMixpanel.optOutTracking()
+        flushAndWait(testMixpanel)
+
+        XCTAssertEqual(sentGroupRecords(), ["$user_id $delete"])
+        XCTAssertTrue(groupQueue(token: token).isEmpty)
+        removeDBfile(token)
+    }
+
+    func testFlushBeforeOptOutOnHierarchicalGroupsSendsTheUserDeleteLast() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token, hierarchicalGroups: true)
+        queueHierarchicalGroupsUpdates(testMixpanel)
+
+        testMixpanel.flush()
+        testMixpanel.optOutTracking()
+        flushAndWait(testMixpanel)
+
+        XCTAssertEqual(
+            sentGroupRecords(),
+            ["$user_id $set", "$company_id $set", "$company_id $delete", "$user_id $delete"])
+        XCTAssertTrue(groupQueue(token: token).isEmpty)
         removeDBfile(token)
     }
 

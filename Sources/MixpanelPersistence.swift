@@ -41,6 +41,7 @@ struct MixpanelUserDefaultsKeys {
     static let suiteName = "Mixpanel"
     static let prefix = "mixpanel"
     static let optOutStatus = "OptOutStatus"
+    static let optOutLastRowIds = "OptOutLastRowIds"
     static let timedEvents = "timedEvents"
     static let superProperties = "superProperties"
     static let distinctID = "MPDistinctID"
@@ -249,11 +250,30 @@ class MixpanelPersistence {
         mpdb.deleteRows(.people, flag: PersistenceConstant.unIdentifiedFlag)
     }
 
-    /// Drops the queued people and group updates that haven't been sent yet, except a `$delete`,
-    /// which may be left from an earlier opt-out. Events are kept.
-    func removeProfileUpdatesExceptDeletes() {
-        removeUnidentifiedPeople()
-        for type in [PersistenceType.people, .groups] {
+    private var optOutLastRowIdsKey: String {
+        return "\(MixpanelUserDefaultsKeys.prefix)-\(instanceName)-\(MixpanelUserDefaultsKeys.optOutLastRowIds)"
+    }
+
+    /// Marks everything queued now to be deleted by `removeDataMarkedAtOptOut`. The mark is
+    /// persisted, so the data is still deleted if the app is killed before that.
+    func markQueuedDataAtOptOut() {
+        var lastRowIds: [String: Int] = [:]
+        for type in PersistenceType.allCases {
+            lastRowIds[type.rawValue] = Int(mpdb.lastRowId(type))
+        }
+        UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName)?
+            .set(lastRowIds, forKey: optOutLastRowIdsKey)
+    }
+
+    /// Deletes the marked data that is still unsent, except a `$delete`, which later flushes retry.
+    /// Data queued after the mark, once the user has opted in again, is kept.
+    func removeDataMarkedAtOptOut() {
+        let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName)
+        guard let lastRowIds = defaults?.dictionary(forKey: optOutLastRowIdsKey) as? [String: Int] else {
+            return
+        }
+        for type in PersistenceType.allCases {
+            let lastRowId = lastRowIds[type.rawValue] ?? 0
             // Works in pages, like `identifyPeople`. Kept rows stay ahead of the unread ones.
             var kept = 0
             while true {
@@ -261,13 +281,16 @@ class MixpanelPersistence {
                 if rows.isEmpty {
                     break
                 }
-                let ids = rows.filter { $0["$delete"] == nil }.compactMap { $0["id"] as? Int32 }
+                let ids = rows.filter { $0["$delete"] == nil }
+                    .compactMap { $0["id"] as? Int32 }
+                    .filter { $0 <= lastRowId }
                 if !ids.isEmpty {
                     mpdb.deleteRows(type, ids: ids)
                 }
                 kept += rows.count - ids.count
             }
         }
+        defaults?.removeObject(forKey: optOutLastRowIdsKey)
     }
 
     static func saveOptOutStatusFlag(value: Bool, instanceName: String) {

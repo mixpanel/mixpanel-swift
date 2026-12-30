@@ -651,7 +651,7 @@ class MixpanelHierarchicalGroupsTests: MixpanelBaseTests {
         XCTAssertNotNil(groups[0]["$delete"])
         XCTAssertEqual(groups[0]["$group_key"] as? String, "$user_id")
         XCTAssertEqual(groups[0]["$group_id"] as? String, "user_123")
-        XCTAssertEqual(countEvents(mixpanel, "before opt-out"), 1, "queued events are kept")
+        XCTAssertEqual(countEvents(mixpanel, "before opt-out"), 0, "queued events are dropped too")
     }
 
     func testRepeatedOptOutKeepsUnsentUserDelete() {

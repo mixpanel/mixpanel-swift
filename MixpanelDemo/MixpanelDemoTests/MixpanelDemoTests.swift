@@ -1598,7 +1598,7 @@ private class FlushRecordingURLProtocol: URLProtocol {
     static let host = "flush-loop-test.mixpanel.com"
     private static let lock = NSLock()
     private static var statusCode = 200
-    private static var recorded: [(path: String, records: [InternalProperties])] = []
+    private static var recorded: [(path: String, query: String, records: [InternalProperties])] = []
 
     static func reset(statusCode: Int = 200) {
         lock.lock()
@@ -1611,6 +1611,12 @@ private class FlushRecordingURLProtocol: URLProtocol {
         lock.lock()
         defer { lock.unlock() }
         return recorded.filter { $0.path.contains(fragment) }.map { $0.records }
+    }
+
+    static func queries(pathContaining fragment: String) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded.filter { $0.path.contains(fragment) }.map { $0.query }
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -1626,7 +1632,7 @@ private class FlushRecordingURLProtocol: URLProtocol {
         let body = FlushRecordingURLProtocol.readBody(request)
         let records = (try? JSONSerialization.jsonObject(with: body)) as? [InternalProperties] ?? []
         FlushRecordingURLProtocol.lock.lock()
-        FlushRecordingURLProtocol.recorded.append((path: url.path, records: records))
+        FlushRecordingURLProtocol.recorded.append((path: url.path, query: url.query ?? "", records: records))
         let statusCode = FlushRecordingURLProtocol.statusCode
         FlushRecordingURLProtocol.lock.unlock()
 
@@ -1784,5 +1790,41 @@ class MixpanelFlushLoopTests: MixpanelBaseTests {
         XCTAssertEqual(Set(trackedEventNames()), ["$ae_session", "regular"])
         XCTAssertTrue(eventQueue(token: testMixpanel.apiToken).isEmpty, "no row should be stranded")
         removeDBfile(testMixpanel.apiToken)
+    }
+
+    func testGeoLocationOptionAppliesToFirstFlush() {
+        let queries = trackQueriesAfterRelaunch { token, serverURL in
+            MixpanelOptions(token: token, serverURL: serverURL, useIPAddressForGeoLocation: false)
+        }
+        XCTAssertEqual(queries, ["ip=0"], "events from an earlier launch should be sent with ip=0")
+    }
+
+    func testGeoLocationIsOnByDefault() {
+        let queries = trackQueriesAfterRelaunch { token, serverURL in
+            MixpanelOptions(token: token, serverURL: serverURL)
+        }
+        XCTAssertEqual(queries, ["ip=1"])
+    }
+
+    /// Queues an event, relaunches with `options`, and returns the query of every `/track` request.
+    private func trackQueriesAfterRelaunch(
+        options: (_ token: String, _ serverURL: String) -> MixpanelOptions
+    ) -> [String] {
+        let token = randomId()
+        let serverURL = "https://\(FlushRecordingURLProtocol.host)"
+        // flushInterval 0 keeps the event queued for the next launch.
+        let firstLaunch = MixpanelInstance(
+            options: MixpanelOptions(token: token, flushInterval: 0, serverURL: serverURL))
+        firstLaunch.track(event: "queued")
+        waitForTrackingQueue(firstLaunch)
+        firstLaunch.mixpanelPersistence.closeDB()
+
+        // Mixpanel.initialize would return the first instance, so create the second one directly.
+        let secondLaunch = MixpanelInstance(options: options(token, serverURL))
+        let flushed = expectation(description: "flush completed")
+        secondLaunch.flush { flushed.fulfill() }
+        wait(for: [flushed], timeout: 30)
+        removeDBfile(token)
+        return FlushRecordingURLProtocol.queries(pathContaining: "track")
     }
 }

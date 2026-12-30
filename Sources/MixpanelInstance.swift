@@ -211,6 +211,9 @@ open class MixpanelInstance: CustomDebugStringConvertible, FlushDelegate, AEDele
     /// Controls whether to automatically send the client IP Address as part of
     /// event tracking. With an IP address, the Mixpanel Dashboard will show you the users' city.
     /// Defaults to true.
+    ///
+    /// Initializing starts a flush, so to turn this off for every request set
+    /// ``MixpanelOptions/useIPAddressForGeoLocation`` instead.
     open var useIPAddressForGeoLocation: Bool {
         get {
             return flushInstance.useIPAddressForGeoLocation
@@ -540,6 +543,8 @@ open class MixpanelInstance: CustomDebugStringConvertible, FlushDelegate, AEDele
 
         readWriteLock = ReadWriteLock(label: "com.mixpanel.globallock")
         flushInstance = Flush(serverURL: self.serverURL, useGzipCompression: useGzipCompression)
+        // Set before flushInterval below, which starts the first flush.
+        flushInstance.useIPAddressForGeoLocation = self.options.useIPAddressForGeoLocation
         sessionMetadata = SessionMetadata(trackingQueue: trackingQueue)
         let excludeProperties = MixpanelInstance.resolvedExcludeProperties(self.options)
         trackInstance = Track(

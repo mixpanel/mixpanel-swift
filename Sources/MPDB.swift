@@ -346,26 +346,6 @@ class MPDB {
         }
     }
 
-    /// The id of the newest row, or 0 when the table is empty. Ids are never reused.
-    func lastRowId(_ persistenceType: PersistenceType) -> Int32 {
-        guard let db = connection else {
-            reconnect()
-            return 0
-        }
-        var lastRowId: Int32 = 0
-        var statement: OpaquePointer?
-        let selectString = "SELECT MAX(id) FROM \(tableNameFor(persistenceType))"
-        if sqlite3_prepare_v2(db, selectString, -1, &statement, nil) == SQLITE_OK,
-            sqlite3_step(statement) == SQLITE_ROW
-        {
-            lastRowId = sqlite3_column_int(statement, 0)
-        } else {
-            logSqlError(message: "Failed to read the last row id")
-        }
-        sqlite3_finalize(statement)
-        return lastRowId
-    }
-
     /// Reads up to `numRows` decodable rows, after skipping the first `offset` rows. Rows whose
     /// data can't be decoded are deleted and the read is repeated, so they can't fill a batch and
     /// hide the readable rows behind them.

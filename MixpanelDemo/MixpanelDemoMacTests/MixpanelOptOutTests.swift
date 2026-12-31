@@ -15,13 +15,10 @@ private class OptOutRecordingURLProtocol: URLProtocol {
     static let host = "optout-recorder.mixpanel.test"
     private static let lock = NSLock()
     private static var recorded: [(path: String, body: String)] = []
-    /// When true, requests are still recorded, but fail as they do offline.
-    static var isOffline = false
 
     static func reset() {
         lock.lock()
         recorded = []
-        isOffline = false
         lock.unlock()
     }
 
@@ -80,10 +77,6 @@ private class OptOutRecordingURLProtocol: URLProtocol {
             (path: request.url?.path ?? "", body: String(data: data, encoding: .utf8) ?? ""))
         OptOutRecordingURLProtocol.lock.unlock()
 
-        if OptOutRecordingURLProtocol.isOffline {
-            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
-            return
-        }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -310,7 +303,7 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         removeDBfile(testMixpanel)
     }
 
-    func testOptOutWithoutFlushDeletesUnsentEvents() {
+    func testEventBeingTrackedBeforeOptOutShouldNotBeCleared() {
         let testMixpanel = Mixpanel.initialize(token: randomId())
         testMixpanel.track(event: "a normal event")
         waitForTrackingQueue(testMixpanel)
@@ -318,8 +311,8 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         testMixpanel.optOutTracking()
         waitForTrackingQueue(testMixpanel)
         XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).isEmpty,
-            "Events that were not flushed before opting out should be deleted")
+            eventQueue(token: testMixpanel.apiToken).count == 1,
+            "When opted out, any events tracked before opted out should not be cleared")
         removeDBfile(testMixpanel)
     }
 
@@ -429,13 +422,12 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         testMixpanel.optOutTracking()
         waitForTrackingQueue(testMixpanel)
 
-        testMixpanel.track(event: "after opt-out")
         testMixpanel.flush()
         waitForTrackingQueue(testMixpanel)
 
         XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).isEmpty,
-            "Unsent events are deleted, and new ones are not queued")
+            eventQueue(token: testMixpanel.apiToken).count == 3,
+            "When opted out, events should not be flushed")
         removeDBfile(testMixpanel)
     }
 
@@ -580,184 +572,6 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         XCTAssertTrue(
             testMixpanel.hasOptedOutTracking(),
             "A user who opted out must stay opted out after reset() and a relaunch")
-        removeDBfile(token)
-    }
-
-    // MARK: - Flush, then opt out
-
-    private func recordedInstance(_ token: String, hierarchicalGroups: Bool = false) -> MixpanelInstance {
-        OptOutRecordingURLProtocol.reset()
-        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
-        addTeardownBlock {
-            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
-            OptOutRecordingURLProtocol.reset()
-        }
-        return Mixpanel.initialize(
-            options: MixpanelOptions(
-                token: token, flushInterval: 0,
-                serverURL: "https://\(OptOutRecordingURLProtocol.host)", useGzipCompression: false,
-                hierarchicalGroups: hierarchicalGroups))
-    }
-
-    private func flushAndWait(_ mixpanel: MixpanelInstance) {
-        let flushed = expectation(description: "flush completed")
-        mixpanel.flush { flushed.fulfill() }
-        wait(for: [flushed], timeout: 20)
-    }
-
-    private func sentEventCount(_ name: String) -> Int {
-        return OptOutRecordingURLProtocol.bodies(path: "/track").reduce(0) {
-            $0 + $1.components(separatedBy: "\"event\":\"\(name)\"").count - 1
-        }
-    }
-
-    func testFlushBeforeOptOutSendsEverythingThenDelete() {
-        let token = randomId()
-        let testMixpanel = recordedInstance(token)
-        testMixpanel.identify(distinctId: "user-a")
-        for _ in 0..<120 {  // more than two batches of 50
-            testMixpanel.track(event: "queued event")
-        }
-        testMixpanel.people.set(property: "plan", to: "pro")
-        testMixpanel.getGroup(groupKey: "team", groupID: "sdk").set(property: "tier", to: "gold")
-
-        testMixpanel.flush()
-        testMixpanel.optOutTracking()
-        testMixpanel.track(event: "after opt-out")
-        flushAndWait(testMixpanel)
-
-        XCTAssertEqual(sentEventCount("queued event"), 120)
-        XCTAssertEqual(sentEventCount("after opt-out"), 0)
-        XCTAssertTrue(
-            OptOutRecordingURLProtocol.peopleRecords(distinctId: "user-a").contains { $0["$set"] != nil })
-        XCTAssertEqual(OptOutRecordingURLProtocol.bodies(path: "/groups").count, 1)
-        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
-        XCTAssertTrue(eventQueue(token: token).isEmpty)
-        XCTAssertTrue(peopleQueue(token: token).isEmpty)
-        removeDBfile(token)
-    }
-
-    /// The `/groups` records sent, in order, as "<group key> <operation>".
-    private func sentGroupRecords() -> [String] {
-        return OptOutRecordingURLProtocol.bodies(path: "/groups").flatMap { body -> [String] in
-            let records = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
-            return (records ?? []).map { record in
-                let operation = ["$set", "$delete"].first { record[$0] != nil } ?? ""
-                return "\(record["$group_key"] ?? "") \(operation)"
-            }
-        }
-    }
-
-    private func queueHierarchicalGroupsUpdates(_ mixpanel: MixpanelInstance) {
-        mixpanel.identify(identity: MixpanelIdentity(userId: "user-a", companyId: "acme"))
-        waitForTrackingQueue(mixpanel)
-        mixpanel.people.set(property: "plan", to: "pro")
-        mixpanel.getCompany()?.set(property: "tier", to: "gold")
-        mixpanel.getCompany()?.deleteGroup()
-    }
-
-    func testOptOutOnHierarchicalGroupsSendsOnlyTheUserDelete() {
-        let token = randomId()
-        let testMixpanel = recordedInstance(token, hierarchicalGroups: true)
-        queueHierarchicalGroupsUpdates(testMixpanel)
-
-        testMixpanel.optOutTracking()
-        flushAndWait(testMixpanel)
-
-        XCTAssertEqual(sentGroupRecords(), ["$user_id $delete"])
-        XCTAssertTrue(groupQueue(token: token).isEmpty)
-        removeDBfile(token)
-    }
-
-    func testFlushBeforeOptOutOnHierarchicalGroupsSendsTheUserDeleteLast() {
-        let token = randomId()
-        let testMixpanel = recordedInstance(token, hierarchicalGroups: true)
-        queueHierarchicalGroupsUpdates(testMixpanel)
-
-        testMixpanel.flush()
-        testMixpanel.optOutTracking()
-        flushAndWait(testMixpanel)
-
-        XCTAssertEqual(
-            sentGroupRecords(),
-            ["$user_id $set", "$company_id $set", "$company_id $delete", "$user_id $delete"])
-        XCTAssertTrue(groupQueue(token: token).isEmpty)
-        removeDBfile(token)
-    }
-
-    func testFlushRequestedDuringAnotherFlushAlsoFinishesBeforeOptOut() {
-        let token = randomId()
-        let testMixpanel = recordedInstance(token)
-        testMixpanel.identify(distinctId: "user-a")
-        testMixpanel.people.set(property: "plan", to: "pro")
-        // Hold the network, so the first flush has read the people update but not finished.
-        testMixpanel.networkQueue.async { Thread.sleep(forTimeInterval: 0.5) }
-        testMixpanel.flush()
-        testMixpanel.track(event: "queued event")
-
-        testMixpanel.flush()
-        testMixpanel.optOutTracking()
-        flushAndWait(testMixpanel)
-
-        XCTAssertEqual(sentEventCount("queued event"), 1)
-        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
-        removeDBfile(token)
-    }
-
-    func testOptOutAfterOfflineFlushKeepsOnlyTheDelete() {
-        let token = randomId()
-        let testMixpanel = recordedInstance(token)
-        OptOutRecordingURLProtocol.isOffline = true
-        testMixpanel.identify(distinctId: "user-a")
-        testMixpanel.track(event: "queued event")
-        testMixpanel.people.set(property: "plan", to: "pro")
-
-        testMixpanel.flush()
-        testMixpanel.optOutTracking()
-        flushAndWait(testMixpanel)
-
-        XCTAssertTrue(eventQueue(token: token).isEmpty, "what the flush could not send is deleted")
-        XCTAssertEqual(peopleQueue(token: token).count, 1)
-        XCTAssertEqual(queuedDeletes(token).first?["$distinct_id"] as? String, "user-a")
-        removeDBfile(token)
-    }
-
-    func testOptInWhileTheFlushFinishesKeepsNewEvents() {
-        let token = randomId()
-        let testMixpanel = recordedInstance(token)
-        OptOutRecordingURLProtocol.isOffline = true
-        testMixpanel.identify(distinctId: "user-a")
-        testMixpanel.track(event: "before opt-out")
-        // Hold the network, so the user opts in again before the flush has finished.
-        testMixpanel.networkQueue.async { Thread.sleep(forTimeInterval: 0.5) }
-        testMixpanel.flush()
-        testMixpanel.optOutTracking()
-        testMixpanel.optInTracking()
-        testMixpanel.track(event: "after opt-in")
-        flushAndWait(testMixpanel)
-
-        let events = eventQueue(token: token).compactMap { $0["event"] as? String }
-        XCTAssertFalse(events.contains("before opt-out"))
-        XCTAssertTrue(events.contains("after opt-in"))
-        XCTAssertTrue(events.contains("$opt_in"))
-        removeDBfile(token)
-    }
-
-    func testOptOutInterruptedByAppKillIsFinishedAtNextLaunch() {
-        let token = randomId()
-        var testMixpanel = recordedInstance(token)
-        testMixpanel.track(event: "queued event")
-        waitForTrackingQueue(testMixpanel)
-        // The app is killed while the flush requested before the opt-out is still running.
-        testMixpanel.mixpanelPersistence.markQueuedDataAtOptOut()
-        MixpanelPersistence.saveOptOutStatusFlag(value: true, instanceName: token)
-        Mixpanel.removeInstance(name: token)
-
-        testMixpanel = recordedInstance(token)
-        waitForTrackingQueue(testMixpanel)
-
-        XCTAssertTrue(testMixpanel.hasOptedOutTracking())
-        XCTAssertTrue(eventQueue(token: token).isEmpty)
         removeDBfile(token)
     }
 

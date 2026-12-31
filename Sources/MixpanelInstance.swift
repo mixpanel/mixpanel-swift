@@ -616,7 +616,7 @@ open class MixpanelInstance: CustomDebugStringConvertible, FlushDelegate, AEDele
         // note: we don't override opt out persistence here since opt-out default state is often
         // used as an initial state while GDPR information is being collected
         if optOutTrackingByDefault && (hasOptedOutTracking() || optOutStatus == nil) {
-            optOutTracking()
+            optOutTracking(deleteProfile: false)
         }
 
         flushInstance.flushInterval = flushInterval
@@ -1127,10 +1127,6 @@ extension MixpanelInstance {
                 DispatchQueue.main.async(execute: completion)
             }
         }
-        if hasOptedOutTracking() {
-            finish()
-            return
-        }
         if let error = identityError(identity) {
             MixpanelLogger.error(message: error + " Nothing was identified.")
             finish()
@@ -1184,12 +1180,6 @@ extension MixpanelInstance {
     private func identify(
         distinctId: String, companyId: String?, usePeople: Bool, completion: (() -> Void)?
     ) {
-        if hasOptedOutTracking() {
-            if let completion = completion {
-                DispatchQueue.main.async(execute: completion)
-            }
-            return
-        }
         if distinctId.isEmpty {
             MixpanelLogger.error(message: "\(self) cannot identify blank distinct id")
             if let completion = completion {
@@ -1199,6 +1189,13 @@ extension MixpanelInstance {
         }
         trackingQueue.async { [weak self, distinctId, companyId, usePeople] in
             guard let self = self else { return }
+            // Checked here, not before: an opt-out or opt-in called just before this has run by now.
+            if self.hasOptedOutTracking() {
+                if let completion = completion {
+                    DispatchQueue.main.async(execute: completion)
+                }
+                return
+            }
 
             // If there's no anonymousId assigned yet, that means distinctId is stored in the storage. Assigning already stored
             // distinctId as anonymousId on identify and also setting a flag to notify that it might be previously logged in user
@@ -1310,13 +1307,6 @@ extension MixpanelInstance {
         _ alias: String, distinctId: String, usePeople: Bool = true, andIdentify: Bool = true,
         completion: (() -> Void)? = nil
     ) {
-        if hasOptedOutTracking() {
-            if let completion = completion {
-                DispatchQueue.main.async(execute: completion)
-            }
-            return
-        }
-
         if hierarchicalGroups {
             MixpanelLogger.error(
                 message:
@@ -1351,6 +1341,10 @@ extension MixpanelInstance {
                     if let completion = completion {
                         DispatchQueue.main.async(execute: completion)
                     }
+                    return
+                }
+                // track() and identify() below check this on the queue too.
+                if self.hasOptedOutTracking() {
                     return
                 }
                 self.readWriteLock.write {
@@ -1408,6 +1402,8 @@ extension MixpanelInstance {
        As of SDK version 6.8.0, queued events and identified people updates are kept and sent
        under the identity they were tracked with. People updates queued before `identify()` are
        discarded.
+
+       The opt-in/opt-out status set with `optInTracking()` or `optOutTracking()` is kept.
 
        - parameter completion: an optional completion handler for when the reset has completed.
        */
@@ -1576,12 +1572,6 @@ extension MixpanelInstance {
        - parameter completion: an optional completion handler for when the flush has completed.
        */
     public func flush(performFullFlush: Bool = false, completion: (() -> Void)? = nil) {
-        if hasOptedOutTracking() {
-            if let completion = completion {
-                DispatchQueue.main.async(execute: completion)
-            }
-            return
-        }
         trackingQueue.async { [weak self, completion] in
             guard let self = self else {
                 if let completion = completion {
@@ -1608,6 +1598,10 @@ extension MixpanelInstance {
 
     /// Must be called on `trackingQueue`.
     private func startFlushPass(completion: (() -> Void)?) {
+        if hasOptedOutTracking() {
+            flushPeopleAfterOptOut(completion: completion)
+            return
+        }
         if let shouldFlush = delegate?.mixpanelWillFlush(self), !shouldFlush {
             finishFlushPass(completion: completion)
             return
@@ -1630,12 +1624,31 @@ extension MixpanelInstance {
         }
     }
 
+    /// While opted out, sends only the `$delete` that `optOutTracking()` queued, and retries it if it
+    /// could not be sent (offline, or a failed request). Android's background sender does the same.
+    /// On a hierarchical groups project the user profile lives in the groups queue, so that is sent
+    /// instead. Must be called on `trackingQueue`.
+    private func flushPeopleAfterOptOut(completion: (() -> Void)?) {
+        let type: FlushType = hierarchicalGroups ? .groups : .people
+        // Check the next row first, so mixpanelWillFlush isn't called when there is nothing to send.
+        let next = mixpanelPersistence.loadEntitiesInBatch(
+            type: persistenceTypeFromFlushType(type), batchSize: 1)
+        guard next.first?["$delete"] != nil, delegate?.mixpanelWillFlush(self) ?? true else {
+            finishFlushPass(completion: completion)
+            return
+        }
+        isFlushing = true
+        flushNextBatch([type], ignoringOptOut: true, completion: completion)
+    }
+
     /// Reads one batch of the first remaining type on `trackingQueue`, sends it on `networkQueue`,
     /// then returns to `trackingQueue` to delete what was sent and read the next batch. Deleting
     /// and reading in the same block guarantees a batch is never read twice.
     /// Must be called on `trackingQueue`.
-    private func flushNextBatch(_ types: ArraySlice<FlushType>, completion: (() -> Void)?) {
-        guard let type = types.first, !hasOptedOutTracking() else {
+    private func flushNextBatch(
+        _ types: ArraySlice<FlushType>, ignoringOptOut: Bool = false, completion: (() -> Void)?
+    ) {
+        guard let type = types.first, ignoringOptOut || !hasOptedOutTracking() else {
             finishFlushPass(completion: completion)
             return
         }
@@ -1644,7 +1657,12 @@ extension MixpanelInstance {
             type: persistenceTypeFromFlushType(type), batchSize: batchSize)
         if batch.isEmpty {
             MixpanelLogger.info(message: "No records found for \(type), moving to the next type")
-            flushNextBatch(types.dropFirst(), completion: completion)
+            flushNextBatch(types.dropFirst(), ignoringOptOut: ignoringOptOut, completion: completion)
+            return
+        }
+        if ignoringOptOut && batch.contains(where: { $0["$delete"] == nil }) {
+            // Older SDK versions kept other profile updates queued on opt-out. Those stay unsent.
+            finishFlushPass(completion: completion)
             return
         }
         let ids: [Int32] = batch.map { ($0["id"] as? Int32) ?? 0 }
@@ -1657,7 +1675,7 @@ extension MixpanelInstance {
                 }
                 return
             }
-            let result = self.sendBatch(batch, type: type)
+            let result = self.sendBatch(batch, type: type, ignoringOptOut: ignoringOptOut)
             self.trackingQueue.async { [weak self] in
                 guard let self = self else {
                     if let completion = completion {
@@ -1670,11 +1688,13 @@ extension MixpanelInstance {
                         self.mixpanelPersistence.removeEntitiesInBatch(
                             type: self.persistenceTypeFromFlushType(type), ids: ids)
                         self.flushNextBatch(
-                            isLastBatch ? types.dropFirst() : types, completion: completion)
+                            isLastBatch ? types.dropFirst() : types, ignoringOptOut: ignoringOptOut,
+                            completion: completion)
                     case .failed:
                         // Keep the rows and try the remaining types, as before.
                         MixpanelLogger.info(message: "Flush failed for \(type), moving to the next type")
-                        self.flushNextBatch(types.dropFirst(), completion: completion)
+                        self.flushNextBatch(
+                            types.dropFirst(), ignoringOptOut: ignoringOptOut, completion: completion)
                     case .notAllowed:
                         self.finishFlushPass(completion: completion)
                 }
@@ -1694,8 +1714,8 @@ extension MixpanelInstance {
     }
 
     /// Must be called on `networkQueue`.
-    func sendBatch(_ batch: Queue, type: FlushType) -> FlushBatchResult {
-        if hasOptedOutTracking() {
+    func sendBatch(_ batch: Queue, type: FlushType, ignoringOptOut: Bool = false) -> FlushBatchResult {
+        if !ignoringOptOut && hasOptedOutTracking() {
             return .notAllowed
         }
         let proxyServerResource = proxyServerDelegate?.mixpanelResourceForProxyServer(name)
@@ -2332,26 +2352,60 @@ extension MixpanelInstance {
 
        This method is used to opt out tracking. This causes all events and people request no longer
        to be sent back to the Mixpanel server.
+
+       People and group updates that are queued but not sent yet are dropped. Queued events are
+       kept, and are sent if the user opts in again. If the current user is identified, a `$delete`
+       for their Mixpanel People profile is then sent right away. If it cannot be sent, it stays
+       queued and later flushes send it.
+
+       To send what is queued first, opt out once a flush has completed:
+
+       ```swift
+       mixpanel.flush { mixpanel.optOutTracking() }
+       ```
+
+       The user stays opted in until that flush completes. On a slow network, events are still
+       tracked in the meantime, and if the app is killed first, the opt-out isn't saved.
        */
     public func optOutTracking() {
+        optOutTracking(deleteProfile: true)
+    }
+
+    /// - parameter deleteProfile: false for the opt-out that `optOutTrackingByDefault` applies at
+    ///   init. That one is not the user's choice, so it must not delete the profile of a user who
+    ///   is still identified from an earlier launch, or drop what is queued.
+    func optOutTracking(deleteProfile: Bool) {
         trackingQueue.async { [weak self] in
             guard let self = self else { return }
-            if self.hierarchicalGroups {
-                // As reset() does, drop profile updates queued before identify: they would
-                // otherwise go to whichever user and company identify next.
-                self.mixpanelPersistence.removeUnidentifiedPeople()
+            // Store the $delete now, under the current user, because the identity is cleared below.
+            // It is sent by flushPeopleAfterOptOut() once the opt-out flag is set. It must be the
+            // last people update for this user: a later $set would create the profile again.
+            var queuedProfileDelete = false
+            // Drop the people and group updates not sent yet, so only a $delete is sent after
+            // opt-out: the one below, and a user's still unsent from an earlier opt-out. On a
+            // hierarchical groups project this also keeps shared company and team updates in the
+            // groups queue from being uploaded after opt-out. Queued events are kept, and are sent
+            // if the user opts in again.
+            // Skip it when already opted out: a $delete that has not been sent yet may be queued,
+            // and the identity is already cleared, so it could not be queued again.
+            if deleteProfile && !self.hasOptedOutTracking() {
+                self.mixpanelPersistence.removeProfileUpdatesExceptUserDeletes()
+            }
+            if !deleteProfile {
+                // Init-time default opt-out: no $delete, and the queues are kept.
+            } else if self.hierarchicalGroups {
                 // Delete the user profile while the identity is still known. Never delete the
                 // company or team group profiles, which other users share.
                 let identity = self.identity
                 if let userId = identity.userId, let companyId = identity.companyId {
                     self.people.saveHierarchicalGroupsRecord(
                         "$delete", properties: [:], userId: userId, companyId: companyId)
-                    self.flush()
+                    queuedProfileDelete = true
                 }
             } else if self.people.distinctId != nil {
-                self.people.deleteUser()
-                self.people.clearCharges()
-                self.flush()
+                self.people.addPeopleRecordToQueueWithAction(
+                    "$delete", properties: [:], onSerialQueue: true)
+                queuedProfileDelete = true
             }
             // Call the deviceIdProvider outside the lock: it may read distinctId, which takes it.
             let deviceId = self.defaultDeviceId()
@@ -2377,6 +2431,9 @@ extension MixpanelInstance {
             }
             self.readWriteLock.read {
                 MixpanelPersistence.saveOptOutStatusFlag(value: self.optOutStatus!, instanceName: self.name)
+            }
+            if queuedProfileDelete {
+                self.flush()
             }
 
             // Identity just changed (distinctId was regenerated above). Clear in-memory feature
@@ -2457,6 +2514,11 @@ extension MixpanelInstance {
     private func performOptIn(properties: Properties?, identify: @escaping () -> Void) {
         trackingQueue.async { [weak self] in
             guard let self = self else { return }
+            if self.hasOptedOutTracking() {
+                // Older SDK versions queued the opt-out `$delete` without a distinct id. Drop such
+                // rows so identify() can't attach them to the user who opts in.
+                self.mixpanelPersistence.removeUnidentifiedPeople()
+            }
             self.readWriteLock.write {
                 self.optOutStatus = false
             }

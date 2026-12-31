@@ -43,12 +43,14 @@ open class Group {
     }
 
     func addGroupRecordToQueueWithAction(_ action: String, properties: InternalProperties) {
-        if mixpanelInstance?.hasOptedOutTracking() ?? false {
-            return
-        }
         let epochMilliseconds = round(Date().timeIntervalSince1970 * 1000)
 
         serialQueue.async {
+            // Checked here, not before: an opt-out called just before this has run by now. The update
+            // would otherwise stop the $delete queued there from being sent.
+            if self.mixpanelInstance?.hasOptedOutTracking() ?? false {
+                return
+            }
             // Hierarchical groups require $company_id at the top level of every /groups write
             var companyId: MixpanelType?
             if let mixpanelInstance = self.mixpanelInstance, mixpanelInstance.hierarchicalGroups {

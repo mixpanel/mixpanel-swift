@@ -10,7 +10,104 @@ import XCTest
 
 @testable import Mixpanel
 
+/// Records the body of every request sent to `host` and answers it with a success response.
+private class OptOutRecordingURLProtocol: URLProtocol {
+    static let host = "optout-recorder.mixpanel.test"
+    private static let lock = NSLock()
+    private static var recorded: [(path: String, body: String)] = []
+
+    static func reset() {
+        lock.lock()
+        recorded = []
+        lock.unlock()
+    }
+
+    /// Waits up to `timeout` seconds for a request to `path` whose body contains every string.
+    static func waitForBody(path: String, containing parts: [String], timeout: TimeInterval = 10)
+        -> Bool
+    {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        repeat {
+            if bodies(path: path).contains(where: { body in parts.allSatisfy { body.contains($0) } }) {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        } while Date() < deadline
+        return false
+    }
+
+    static func bodies(path: String) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded.filter { $0.path == path }.map { $0.body }
+    }
+
+    /// The people records sent for `distinctId`, in the order they were sent.
+    static func peopleRecords(distinctId: String) -> [[String: Any]] {
+        return bodies(path: "/engage").flatMap { body -> [[String: Any]] in
+            guard let data = body.data(using: .utf8),
+                let records = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+            else { return [] }
+            return records.filter { $0["$distinct_id"] as? String == distinctId }
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        return request.url?.host == host
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        return request
+    }
+
+    override func startLoading() {
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            stream.close()
+        }
+        OptOutRecordingURLProtocol.lock.lock()
+        OptOutRecordingURLProtocol.recorded.append(
+            (path: request.url?.path ?? "", body: String(data: data, encoding: .utf8) ?? ""))
+        OptOutRecordingURLProtocol.lock.unlock()
+
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("1".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
 class MixpanelOptOutTests: MixpanelBaseTests {
+
+    /// Asserts that a `$delete` was sent for `distinctId` and that it was the last people record
+    /// sent for that user, so no later `$set` creates the profile again.
+    private func assertDeleteIsLastPeopleRecord(
+        distinctId: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let records = OptOutRecordingURLProtocol.peopleRecords(distinctId: distinctId)
+        guard let deleteIndex = records.lastIndex(where: { $0["$delete"] != nil }) else {
+            XCTFail("No $delete was sent for \(distinctId)", file: file, line: line)
+            return
+        }
+        let after = records[records.index(after: deleteIndex)...]
+        XCTAssertTrue(
+            after.isEmpty,
+            "$delete must be the last people record for \(distinctId); sent after it: \(Array(after))",
+            file: file, line: line)
+        XCTAssertFalse(
+            after.contains { $0["$set"] != nil }, "No $set may follow $delete for \(distinctId)",
+            file: file, line: line)
+    }
 
     func testHasOptOutTrackingFlagBeingSetProperlyAfterInitializedWithOptedOutYES() {
         let testMixpanel = Mixpanel.initialize(
@@ -274,9 +371,15 @@ class MixpanelOptOutTests: MixpanelBaseTests {
     }
 
     func testOptOutWillSkipFlushPeople() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
         let testMixpanel = Mixpanel.initialize(
             token: randomId(), trackAutomaticEvents: false, flushInterval: 0,
-            optOutTrackingByDefault: true)
+            optOutTrackingByDefault: true, serverURL: "https://\(OptOutRecordingURLProtocol.host)")
         testMixpanel.optInTracking()
         waitForTrackingQueue(testMixpanel)
         testMixpanel.identify(distinctId: "d1")
@@ -289,14 +392,27 @@ class MixpanelOptOutTests: MixpanelBaseTests {
             peopleQueue(token: testMixpanel.apiToken).count == 1,
             "When opted in, people queue should have been queued")
 
+        // Opting out drops the pending update and sends only the $delete for d1.
         testMixpanel.optOutTracking()
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.waitForBody(path: "/engage", containing: ["\"$delete\"", "\"d1\""]))
         waitForTrackingQueue(testMixpanel)
+        let sentBeforeFlush = OptOutRecordingURLProtocol.bodies(path: "/engage")
+        XCTAssertTrue(sentBeforeFlush.contains { $0.contains("\"$delete\"") })
+        XCTAssertFalse(
+            sentBeforeFlush.contains { $0.contains("\"p1\"") },
+            "The update queued before opt-out is dropped, as on Android")
+        assertDeleteIsLastPeopleRecord(distinctId: "d1")
 
+        testMixpanel.people.set(property: "p2", to: "after opt-out")
         testMixpanel.flush()
         waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(
+            OptOutRecordingURLProtocol.bodies(path: "/engage"), sentBeforeFlush,
+            "When opted out, flush should not send people updates")
         XCTAssertTrue(
-            peopleQueue(token: testMixpanel.apiToken).count == 1,
-            "When opted out, people queue should not be flushed")
+            peopleQueue(token: testMixpanel.apiToken).isEmpty,
+            "When opted out, people updates should not be queued")
         removeDBfile(testMixpanel.apiToken)
     }
 
@@ -439,6 +555,296 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         removeDBfile(token)
     }
 
+    // MARK: - SDK-306: opt-out must delete the identified user's profile
+
+    func testOptOutSendsDeleteForIdentifiedUser() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let testMixpanel = Mixpanel.initialize(
+            token: randomId(), trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.identify(distinctId: "user-306")
+        testMixpanel.people.set(property: "plan", to: "pro")
+        flushAndWaitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.waitForBody(path: "/engage", containing: ["\"$set\""]),
+            "The recorder should see the profile update sent before opting out")
+
+        testMixpanel.optOutTracking()
+        _ = OptOutRecordingURLProtocol.waitForBody(
+            path: "/engage", containing: ["\"$delete\"", "\"user-306\""])
+        waitForTrackingQueue(testMixpanel)
+
+        let deletes = OptOutRecordingURLProtocol.bodies(path: "/engage").filter {
+            $0.contains("\"$delete\"") && $0.contains("\"user-306\"")
+        }
+        XCTAssertEqual(deletes.count, 1, "optOutTracking should send $delete for the identified user")
+        assertDeleteIsLastPeopleRecord(distinctId: "user-306")
+        removeDBfile(testMixpanel.apiToken)
+    }
+
+    func testOptOutDeleteIsNotReattributedToNextUser() {
+        let testMixpanel = Mixpanel.initialize(
+            token: randomId(), trackAutomaticEvents: false, flushInterval: 0)
+        // Keep every row in the queue so it can be inspected.
+        testMixpanel.delegate = self
+        testMixpanel.identify(distinctId: "user-a")
+        waitForTrackingQueue(testMixpanel)
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        testMixpanel.optInTracking(distinctId: "user-b")
+        waitForTrackingQueue(testMixpanel)
+
+        let deletesForUserB = peopleQueue(token: testMixpanel.apiToken).filter {
+            $0["$delete"] != nil && $0["$distinct_id"] as? String == "user-b"
+        }
+        XCTAssertTrue(
+            deletesForUserB.isEmpty,
+            "The $delete queued by opting out user-a must never target user-b")
+        removeDBfile(testMixpanel.apiToken)
+    }
+
+    func testOptOutRightAfterFlushStillSendsDelete() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let testMixpanel = Mixpanel.initialize(
+            token: randomId(), trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.identify(distinctId: "user-flushing")
+        testMixpanel.track(event: "before opt-out")
+        testMixpanel.people.set(property: "plan", to: "pro")
+        // The flush pass is usually still running when the opt-out block runs.
+        testMixpanel.flush()
+        testMixpanel.optOutTracking()
+        _ = OptOutRecordingURLProtocol.waitForBody(
+            path: "/engage", containing: ["\"$delete\"", "\"user-flushing\""])
+        waitForTrackingQueue(testMixpanel)
+
+        let deletes = OptOutRecordingURLProtocol.bodies(path: "/engage").filter {
+            $0.contains("\"$delete\"") && $0.contains("\"user-flushing\"")
+        }
+        XCTAssertEqual(deletes.count, 1, "optOutTracking during a flush should still send $delete")
+        assertDeleteIsLastPeopleRecord(distinctId: "user-flushing")
+        removeDBfile(testMixpanel.apiToken)
+    }
+
+    // MARK: - Calls made right before or after opting out or in
+
+    private func recordedInstance(_ token: String, hierarchicalGroups: Bool = false) -> MixpanelInstance {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        addTeardownBlock {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        return Mixpanel.initialize(
+            options: MixpanelOptions(
+                token: token, flushInterval: 0,
+                serverURL: "https://\(OptOutRecordingURLProtocol.host)", useGzipCompression: false,
+                hierarchicalGroups: hierarchicalGroups))
+    }
+
+    private func flushAndWait(_ mixpanel: MixpanelInstance) {
+        let flushed = expectation(description: "flush completed")
+        mixpanel.flush { flushed.fulfill() }
+        wait(for: [flushed], timeout: 20)
+    }
+
+    private func sentEventCount(_ name: String) -> Int {
+        return OptOutRecordingURLProtocol.bodies(path: "/track").reduce(0) {
+            $0 + $1.components(separatedBy: "\"event\":\"\(name)\"").count - 1
+        }
+    }
+
+    func testOptOutInFlushCompletionSendsEverythingThenDelete() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.identify(distinctId: "user-a")
+        for _ in 0..<120 {  // more than two batches of 50
+            testMixpanel.track(event: "queued event")
+        }
+        testMixpanel.people.set(property: "plan", to: "pro")
+
+        let optedOut = expectation(description: "opted out")
+        testMixpanel.flush {
+            testMixpanel.optOutTracking()
+            optedOut.fulfill()
+        }
+        wait(for: [optedOut], timeout: 20)
+        flushAndWait(testMixpanel)
+
+        XCTAssertEqual(sentEventCount("queued event"), 120)
+        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
+        removeDBfile(token)
+    }
+
+    /// The `/groups` records sent, in order, as "<group key> <operation>".
+    private func sentGroupRecords() -> [String] {
+        return OptOutRecordingURLProtocol.bodies(path: "/groups").flatMap { body -> [String] in
+            let records = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
+            return (records ?? []).map { record in
+                let operation = ["$set", "$delete"].first { record[$0] != nil } ?? ""
+                return "\(record["$group_key"] ?? "") \(operation)"
+            }
+        }
+    }
+
+    private func queueHierarchicalGroupsUpdates(_ mixpanel: MixpanelInstance) {
+        mixpanel.identify(identity: MixpanelIdentity(userId: "user-a", companyId: "acme"))
+        waitForTrackingQueue(mixpanel)
+        mixpanel.people.set(property: "plan", to: "pro")
+        mixpanel.getCompany()?.set(property: "tier", to: "gold")
+        mixpanel.getCompany()?.deleteGroup()
+    }
+
+    func testOptOutOnHierarchicalGroupsSendsOnlyTheUserDelete() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token, hierarchicalGroups: true)
+        queueHierarchicalGroupsUpdates(testMixpanel)
+
+        testMixpanel.optOutTracking()
+        flushAndWait(testMixpanel)
+
+        XCTAssertEqual(sentGroupRecords(), ["$user_id $delete"])
+        XCTAssertTrue(groupQueue(token: token).isEmpty)
+        removeDBfile(token)
+    }
+
+    /// Holds the tracking queue, so the calls that follow are made before an earlier one has run.
+    private func holdTrackingQueue(_ mixpanel: MixpanelInstance) {
+        mixpanel.trackingQueue.async { Thread.sleep(forTimeInterval: 0.3) }
+    }
+
+    func testIdentifyRightAfterOptOutIsIgnored() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.identify(distinctId: "user-a")
+        flushAndWait(testMixpanel)
+
+        holdTrackingQueue(testMixpanel)
+        testMixpanel.optOutTracking()
+        let identified = expectation(description: "identify completed")
+        testMixpanel.identify(distinctId: "user-b") { identified.fulfill() }
+        testMixpanel.people.set(property: "plan", to: "pro")
+        wait(for: [identified], timeout: 20)
+        flushAndWait(testMixpanel)
+
+        XCTAssertNotEqual(testMixpanel.distinctId, "user-b")
+        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
+        removeDBfile(token)
+    }
+
+    func testCreateAliasRightAfterOptOutIsIgnored() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.identify(distinctId: "user-a")
+        flushAndWait(testMixpanel)
+
+        holdTrackingQueue(testMixpanel)
+        testMixpanel.optOutTracking()
+        let completed = expectation(description: "createAlias completed")
+        testMixpanel.createAlias("alias-a", distinctId: "user-a", andIdentify: false) {
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 20)
+        flushAndWait(testMixpanel)
+
+        XCTAssertNil(testMixpanel.alias)
+        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
+        removeDBfile(token)
+    }
+
+    func testCallsRightAfterOptInAreKept() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(testMixpanel.hasOptedOutTracking())
+
+        holdTrackingQueue(testMixpanel)
+        testMixpanel.optInTracking()
+        testMixpanel.identify(identity: MixpanelIdentity(userId: "user-b"))
+        testMixpanel.getGroup(groupKey: "team", groupID: "sdk").set(property: "tier", to: "gold")
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertEqual(testMixpanel.distinctId, "user-b")
+        XCTAssertEqual(groupQueue(token: token).count, 1)
+        removeDBfile(token)
+    }
+
+    func testOptInDropsUnidentifiedDeleteFromOlderVersions() {
+        let testMixpanel = Mixpanel.initialize(
+            token: randomId(), trackAutomaticEvents: false, flushInterval: 0,
+            optOutTrackingByDefault: true)
+        testMixpanel.delegate = self
+        waitForTrackingQueue(testMixpanel)
+        // Older SDK versions left the opt-out $delete queued without a distinct id.
+        testMixpanel.mixpanelPersistence.saveEntity(
+            ["$delete": [:] as InternalProperties, "$token": testMixpanel.apiToken],
+            type: .people, flag: PersistenceConstant.unIdentifiedFlag)
+        XCTAssertEqual(unIdentifiedPeopleQueue(token: testMixpanel.apiToken).count, 1)
+
+        testMixpanel.optInTracking(distinctId: "user-b")
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertTrue(unIdentifiedPeopleQueue(token: testMixpanel.apiToken).isEmpty)
+        XCTAssertFalse(
+            peopleQueue(token: testMixpanel.apiToken).contains { $0["$delete"] != nil },
+            "A stale $delete must not be attached to the user who opts in")
+        removeDBfile(testMixpanel.apiToken)
+    }
+
+    // MARK: - SDK-288: reset() must keep the opt-in/opt-out status across relaunch
+
+    func testResetKeepsOptInStatusAcrossRelaunch() {
+        let token = randomId()
+        var testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, optOutTrackingByDefault: true)
+        testMixpanel.optInTracking()
+        testMixpanel.reset()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertFalse(testMixpanel.hasOptedOutTracking())
+        XCTAssertEqual(MixpanelPersistence.loadOptOutStatusFlag(instanceName: token), false)
+
+        // Simulate an app relaunch.
+        Mixpanel.removeInstance(name: token)
+        testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, optOutTrackingByDefault: true)
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertFalse(
+            testMixpanel.hasOptedOutTracking(),
+            "A user who opted in must stay opted in after reset() and a relaunch")
+        removeDBfile(token)
+    }
+
+    func testResetKeepsOptOutStatusAcrossRelaunch() {
+        let token = randomId()
+        var testMixpanel = Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+        testMixpanel.optOutTracking()
+        testMixpanel.reset()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(testMixpanel.hasOptedOutTracking())
+        XCTAssertEqual(MixpanelPersistence.loadOptOutStatusFlag(instanceName: token), true)
+
+        // Simulate an app relaunch.
+        Mixpanel.removeInstance(name: token)
+        testMixpanel = Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(
+            testMixpanel.hasOptedOutTracking(),
+            "A user who opted out must stay opted out after reset() and a relaunch")
+        removeDBfile(token)
+    }
+
     // MARK: - Existing Tests
 
     func testOptOutWillSkipFlushEvent() {
@@ -452,8 +858,9 @@ class MixpanelOptOutTests: MixpanelBaseTests {
             testMixpanel.track(event: "event \(i)")
         }
         waitForTrackingQueue(testMixpanel)
-        XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).count == 2,
+        XCTAssertEqual(
+            eventQueue(token: testMixpanel.apiToken).map { $0["event"] as? String },
+            ["$opt_in", "$identify", "event 0"],
             "When opted in, events should have been queued")
 
         testMixpanel.optOutTracking()
@@ -463,8 +870,254 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         waitForTrackingQueue(testMixpanel)
 
         XCTAssertTrue(
-            eventQueue(token: testMixpanel.apiToken).count == 2,
+            eventQueue(token: testMixpanel.apiToken).count == 3,
             "When opted out, events should not be flushed")
         removeDBfile(testMixpanel.apiToken)
+    }
+
+    // MARK: - A $delete that could not be sent
+
+    private func queuedDeletes(_ token: String) -> Queue {
+        return peopleQueue(token: token).filter { $0["$delete"] != nil }
+    }
+
+    func testRepeatedOptOutKeepsUnsentDelete() {
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // mixpanelWillFlush is false: the $delete can't be sent
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(queuedDeletes(token).count, 1)
+
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        let deletes = queuedDeletes(token)
+        XCTAssertEqual(deletes.count, 1, "A repeat opt-out must keep the unsent $delete")
+        XCTAssertEqual(deletes.first?["$distinct_id"] as? String, "user-a")
+        removeDBfile(token)
+    }
+
+    func testSecondOptOutKeepsUnsentDeleteOfEarlierUser() {
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // mixpanelWillFlush is false: the $delete can't be sent
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        testMixpanel.optInTracking()
+        waitForTrackingQueue(testMixpanel)
+        testMixpanel.identify(distinctId: "user-b")
+        for i in 0..<60 {  // more than one page of 50
+            testMixpanel.people.set(property: "count", to: i)
+        }
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(peopleQueue(token: token).filter { $0["$set"] != nil }.count, 60)
+
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertEqual(
+            queuedDeletes(token).map { $0["$distinct_id"] as? String }, ["user-a", "user-b"])
+        XCTAssertEqual(peopleQueue(token: token).count, 2, "the unsent $set updates are dropped")
+        removeDBfile(token)
+    }
+
+    func testFlushWhileOptedOutSendsUnsentDelete() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // the first send is blocked
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertEqual(queuedDeletes(token).count, 1, "the $delete is still queued")
+
+        // Later, while the user is still opted out, a flush sends it.
+        mixpanelWillFlush = true
+        testMixpanel.flush()
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.waitForBody(
+                path: "/engage", containing: ["\"$delete\"", "\"user-a\""]))
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(queuedDeletes(token).isEmpty)
+        XCTAssertTrue(OptOutRecordingURLProtocol.bodies(path: "/track").isEmpty, "only the $delete is sent")
+        removeDBfile(token)
+    }
+
+    func testFlushWhileOptedOutKeepsProfileUpdatesFromOlderVersions() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        waitForTrackingQueue(testMixpanel)
+        // Older SDK versions kept identified profile updates queued on opt-out.
+        testMixpanel.mixpanelPersistence.saveEntity(
+            ["$set": ["plan": "pro"] as InternalProperties, "$token": token, "$distinct_id": "user-a"],
+            type: .people)
+
+        testMixpanel.flush()
+        waitForTrackingQueue(testMixpanel)
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.bodies(path: "/engage").filter { $0.contains(token) }.isEmpty,
+            "nothing but a $delete is sent while opted out")
+        XCTAssertEqual(peopleQueue(token: token).count, 1, "the update stays queued, as before")
+        removeDBfile(token)
+    }
+
+    func testFlushWhileOptedOutCompletesAfterTheDeleteIsSent() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // the first send is blocked
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        mixpanelWillFlush = true
+        let flushed = expectation(description: "flush completed")
+        // Hold the queue, so a completion that doesn't wait for the send runs first.
+        testMixpanel.trackingQueue.async { Thread.sleep(forTimeInterval: 0.3) }
+        testMixpanel.flush {
+            XCTAssertEqual(OptOutRecordingURLProtocol.peopleRecords(distinctId: "user-a").count, 1)
+            flushed.fulfill()
+        }
+        wait(for: [flushed], timeout: 10)
+        removeDBfile(token)
+    }
+
+    func testFlushWhileOptedOutStopsAtUpdatesInLaterBatches() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        let testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.flushBatchSize = 1
+        waitForTrackingQueue(testMixpanel)
+        for action in ["$delete", "$set"] {
+            testMixpanel.mixpanelPersistence.saveEntity(
+                [action: InternalProperties(), "$token": token, "$distinct_id": "user-a"], type: .people)
+        }
+
+        let flushed = expectation(description: "flush completed")
+        testMixpanel.flush { flushed.fulfill() }
+        wait(for: [flushed], timeout: 10)
+
+        let sent = OptOutRecordingURLProtocol.peopleRecords(distinctId: "user-a")
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNotNil(sent.first?["$delete"])
+        XCTAssertEqual(peopleQueue(token: token).count, 1, "the $set stays queued")
+        removeDBfile(token)
+    }
+
+    func testRelaunchWithDefaultOptOutSendsOnlyTheOriginalDelete() {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        var testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self  // the first send is blocked
+        testMixpanel.identify(distinctId: "user-a")
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+
+        // Simulate an app relaunch with optOutTrackingByDefault.
+        Mixpanel.removeInstance(name: token)
+        mixpanelWillFlush = true
+        testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.delegate = self
+        waitForTrackingQueue(testMixpanel)
+        let deletes = queuedDeletes(token)
+        XCTAssertEqual(deletes.count, 1, "no second $delete for the new anonymous identity")
+        XCTAssertEqual(deletes.first?["$distinct_id"] as? String, "user-a")
+
+        testMixpanel.flush()
+        XCTAssertTrue(
+            OptOutRecordingURLProtocol.waitForBody(
+                path: "/engage", containing: ["\"$delete\"", "\"user-a\""]))
+        waitForTrackingQueue(testMixpanel)
+        let sentDeletes = OptOutRecordingURLProtocol.bodies(path: "/engage").filter {
+            $0.contains("\"$delete\"")
+        }
+        XCTAssertEqual(sentDeletes.count, 1)
+        XCTAssertTrue(queuedDeletes(token).isEmpty)
+        removeDBfile(token)
+    }
+
+    func testDefaultOptOutAtLaunchDoesNotDeleteIdentifiedUser() {
+        // Upgrade from 7.2.0: reset() there wiped the stored opt-in, so the user is identified
+        // but has no opt-out status, and optOutTrackingByDefault opts them out at launch.
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        defer {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        let token = randomId()
+        var testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        testMixpanel.identify(distinctId: "user-b")
+        testMixpanel.track(event: "queued event")
+        testMixpanel.people.set(property: "plan", to: "pro")
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertNil(MixpanelPersistence.loadOptOutStatusFlag(instanceName: token))
+
+        Mixpanel.removeInstance(name: token)
+        testMixpanel = Mixpanel.initialize(
+            token: token, trackAutomaticEvents: false, flushInterval: 0, optOutTrackingByDefault: true,
+            serverURL: "https://\(OptOutRecordingURLProtocol.host)")
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertTrue(testMixpanel.hasOptedOutTracking())
+        XCTAssertTrue(queuedDeletes(token).isEmpty, "the default opt-out must not queue a $delete")
+        XCTAssertFalse(
+            OptOutRecordingURLProtocol.bodies(path: "/engage").contains { $0.contains("\"$delete\"") },
+            "the default opt-out must not send a $delete")
+        XCTAssertTrue(
+            eventQueue(token: token).contains { $0["event"] as? String == "queued event" },
+            "the default opt-out must keep queued events")
+        XCTAssertTrue(
+            peopleQueue(token: token).contains { $0["$set"] != nil },
+            "the default opt-out must keep queued people updates")
+        removeDBfile(token)
     }
 }

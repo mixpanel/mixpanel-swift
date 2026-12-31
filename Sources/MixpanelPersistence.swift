@@ -249,6 +249,33 @@ class MixpanelPersistence {
         mpdb.deleteRows(.people, flag: PersistenceConstant.unIdentifiedFlag)
     }
 
+    /// On a hierarchical groups project, a user profile is a group profile keyed by `$user_id`.
+    private func isUserProfileDelete(_ row: InternalProperties) -> Bool {
+        let groupKey = row["$group_key"] as? String
+        return row["$delete"] != nil && (groupKey == nil || groupKey == userIdKey)
+    }
+
+    /// Drops the queued people and group updates that haven't been sent yet, except the `$delete`
+    /// of a user profile, which may be left from an earlier opt-out. Events are kept.
+    func removeProfileUpdatesExceptUserDeletes() {
+        removeUnidentifiedPeople()
+        for type in [PersistenceType.people, .groups] {
+            // Works in pages, like `identifyPeople`. Kept rows stay ahead of the unread ones.
+            var kept = 0
+            while true {
+                let rows = mpdb.readRows(type, numRows: APIConstants.maxBatchSize, offset: kept)
+                if rows.isEmpty {
+                    break
+                }
+                let ids = rows.filter { !isUserProfileDelete($0) }.compactMap { $0["id"] as? Int32 }
+                if !ids.isEmpty {
+                    mpdb.deleteRows(type, ids: ids)
+                }
+                kept += rows.count - ids.count
+            }
+        }
+    }
+
     static func saveOptOutStatusFlag(value: Bool, instanceName: String) {
         guard let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName) else {
             return
@@ -442,6 +469,8 @@ class MixpanelPersistence {
             companyId: defaults.string(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.companyID)"))
     }
 
+    /// Clears the identity, super properties, timed events and flag cache stored by `reset()`.
+    /// The opt-out status is not cleared.
     static func deleteMPUserDefaultsData(instanceName: String) {
         guard let defaults = UserDefaults(suiteName: MixpanelUserDefaultsKeys.suiteName) else {
             return
@@ -454,7 +483,6 @@ class MixpanelPersistence {
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.companyID)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.alias)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.hadPersistedDistinctId)")
-        defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.optOutStatus)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.timedEvents)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.superProperties)")
         defaults.removeObject(forKey: "\(prefix)\(MixpanelUserDefaultsKeys.flagsPersistence)")

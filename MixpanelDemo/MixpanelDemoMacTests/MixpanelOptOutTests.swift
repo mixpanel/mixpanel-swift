@@ -513,6 +513,150 @@ class MixpanelOptOutTests: MixpanelBaseTests {
         removeDBfile(testMixpanel.apiToken)
     }
 
+    // MARK: - Calls made right before or after opting out or in
+
+    private func recordedInstance(_ token: String, hierarchicalGroups: Bool = false) -> MixpanelInstance {
+        OptOutRecordingURLProtocol.reset()
+        URLProtocol.registerClass(OptOutRecordingURLProtocol.self)
+        addTeardownBlock {
+            URLProtocol.unregisterClass(OptOutRecordingURLProtocol.self)
+            OptOutRecordingURLProtocol.reset()
+        }
+        return Mixpanel.initialize(
+            options: MixpanelOptions(
+                token: token, flushInterval: 0,
+                serverURL: "https://\(OptOutRecordingURLProtocol.host)", useGzipCompression: false,
+                hierarchicalGroups: hierarchicalGroups))
+    }
+
+    private func flushAndWait(_ mixpanel: MixpanelInstance) {
+        let flushed = expectation(description: "flush completed")
+        mixpanel.flush { flushed.fulfill() }
+        wait(for: [flushed], timeout: 20)
+    }
+
+    private func sentEventCount(_ name: String) -> Int {
+        return OptOutRecordingURLProtocol.bodies(path: "/track").reduce(0) {
+            $0 + $1.components(separatedBy: "\"event\":\"\(name)\"").count - 1
+        }
+    }
+
+    func testOptOutInFlushCompletionSendsEverythingThenDelete() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.identify(distinctId: "user-a")
+        for _ in 0..<120 {  // more than two batches of 50
+            testMixpanel.track(event: "queued event")
+        }
+        testMixpanel.people.set(property: "plan", to: "pro")
+
+        let optedOut = expectation(description: "opted out")
+        testMixpanel.flush {
+            testMixpanel.optOutTracking()
+            optedOut.fulfill()
+        }
+        wait(for: [optedOut], timeout: 20)
+        flushAndWait(testMixpanel)
+
+        XCTAssertEqual(sentEventCount("queued event"), 120)
+        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
+        removeDBfile(token)
+    }
+
+    /// The `/groups` records sent, in order, as "<group key> <operation>".
+    private func sentGroupRecords() -> [String] {
+        return OptOutRecordingURLProtocol.bodies(path: "/groups").flatMap { body -> [String] in
+            let records = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
+            return (records ?? []).map { record in
+                let operation = ["$set", "$delete"].first { record[$0] != nil } ?? ""
+                return "\(record["$group_key"] ?? "") \(operation)"
+            }
+        }
+    }
+
+    private func queueHierarchicalGroupsUpdates(_ mixpanel: MixpanelInstance) {
+        mixpanel.identify(identity: MixpanelIdentity(userId: "user-a", companyId: "acme"))
+        waitForTrackingQueue(mixpanel)
+        mixpanel.people.set(property: "plan", to: "pro")
+        mixpanel.getCompany()?.set(property: "tier", to: "gold")
+        mixpanel.getCompany()?.deleteGroup()
+    }
+
+    func testOptOutOnHierarchicalGroupsSendsOnlyTheUserDelete() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token, hierarchicalGroups: true)
+        queueHierarchicalGroupsUpdates(testMixpanel)
+
+        testMixpanel.optOutTracking()
+        flushAndWait(testMixpanel)
+
+        XCTAssertEqual(sentGroupRecords(), ["$user_id $delete"])
+        XCTAssertTrue(groupQueue(token: token).isEmpty)
+        removeDBfile(token)
+    }
+
+    /// Holds the tracking queue, so the calls that follow are made before an earlier one has run.
+    private func holdTrackingQueue(_ mixpanel: MixpanelInstance) {
+        mixpanel.trackingQueue.async { Thread.sleep(forTimeInterval: 0.3) }
+    }
+
+    func testIdentifyRightAfterOptOutIsIgnored() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.identify(distinctId: "user-a")
+        flushAndWait(testMixpanel)
+
+        holdTrackingQueue(testMixpanel)
+        testMixpanel.optOutTracking()
+        let identified = expectation(description: "identify completed")
+        testMixpanel.identify(distinctId: "user-b") { identified.fulfill() }
+        testMixpanel.people.set(property: "plan", to: "pro")
+        wait(for: [identified], timeout: 20)
+        flushAndWait(testMixpanel)
+
+        XCTAssertNotEqual(testMixpanel.distinctId, "user-b")
+        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
+        removeDBfile(token)
+    }
+
+    func testCreateAliasRightAfterOptOutIsIgnored() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.identify(distinctId: "user-a")
+        flushAndWait(testMixpanel)
+
+        holdTrackingQueue(testMixpanel)
+        testMixpanel.optOutTracking()
+        let completed = expectation(description: "createAlias completed")
+        testMixpanel.createAlias("alias-a", distinctId: "user-a", andIdentify: false) {
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 20)
+        flushAndWait(testMixpanel)
+
+        XCTAssertNil(testMixpanel.alias)
+        assertDeleteIsLastPeopleRecord(distinctId: "user-a")
+        removeDBfile(token)
+    }
+
+    func testCallsRightAfterOptInAreKept() {
+        let token = randomId()
+        let testMixpanel = recordedInstance(token)
+        testMixpanel.optOutTracking()
+        waitForTrackingQueue(testMixpanel)
+        XCTAssertTrue(testMixpanel.hasOptedOutTracking())
+
+        holdTrackingQueue(testMixpanel)
+        testMixpanel.optInTracking()
+        testMixpanel.identify(identity: MixpanelIdentity(userId: "user-b"))
+        testMixpanel.getGroup(groupKey: "team", groupID: "sdk").set(property: "tier", to: "gold")
+        waitForTrackingQueue(testMixpanel)
+
+        XCTAssertEqual(testMixpanel.distinctId, "user-b")
+        XCTAssertEqual(groupQueue(token: token).count, 1)
+        removeDBfile(token)
+    }
+
     func testOptInDropsUnidentifiedDeleteFromOlderVersions() {
         let testMixpanel = Mixpanel.initialize(
             token: randomId(), flushInterval: 0,

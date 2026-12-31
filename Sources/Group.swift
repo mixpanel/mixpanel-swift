@@ -43,14 +43,11 @@ open class Group {
     }
 
     func addGroupRecordToQueueWithAction(_ action: String, properties: InternalProperties) {
-        if mixpanelInstance?.hasOptedOutTracking() ?? false {
-            return
-        }
         let epochMilliseconds = round(Date().timeIntervalSince1970 * 1000)
 
         serialQueue.async {
-            // Check again: an optOutTracking() called just before this update has run by now. The
-            // update would otherwise stop the $delete queued there from being sent.
+            // Checked here, not before: an opt-out called just before this has run by now. The update
+            // would otherwise stop the $delete queued there from being sent.
             if self.mixpanelInstance?.hasOptedOutTracking() ?? false {
                 return
             }

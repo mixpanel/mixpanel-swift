@@ -1127,10 +1127,6 @@ extension MixpanelInstance {
                 DispatchQueue.main.async(execute: completion)
             }
         }
-        if hasOptedOutTracking() {
-            finish()
-            return
-        }
         if let error = identityError(identity) {
             MixpanelLogger.error(message: error + " Nothing was identified.")
             finish()
@@ -1184,12 +1180,6 @@ extension MixpanelInstance {
     private func identify(
         distinctId: String, companyId: String?, usePeople: Bool, completion: (() -> Void)?
     ) {
-        if hasOptedOutTracking() {
-            if let completion = completion {
-                DispatchQueue.main.async(execute: completion)
-            }
-            return
-        }
         if distinctId.isEmpty {
             MixpanelLogger.error(message: "\(self) cannot identify blank distinct id")
             if let completion = completion {
@@ -1199,6 +1189,13 @@ extension MixpanelInstance {
         }
         trackingQueue.async { [weak self, distinctId, companyId, usePeople] in
             guard let self = self else { return }
+            // Checked here, not before: an opt-out or opt-in called just before this has run by now.
+            if self.hasOptedOutTracking() {
+                if let completion = completion {
+                    DispatchQueue.main.async(execute: completion)
+                }
+                return
+            }
 
             // If there's no anonymousId assigned yet, that means distinctId is stored in the storage. Assigning already stored
             // distinctId as anonymousId on identify and also setting a flag to notify that it might be previously logged in user
@@ -1310,13 +1307,6 @@ extension MixpanelInstance {
         _ alias: String, distinctId: String, usePeople: Bool = true, andIdentify: Bool = true,
         completion: (() -> Void)? = nil
     ) {
-        if hasOptedOutTracking() {
-            if let completion = completion {
-                DispatchQueue.main.async(execute: completion)
-            }
-            return
-        }
-
         if hierarchicalGroups {
             MixpanelLogger.error(
                 message:
@@ -1351,6 +1341,10 @@ extension MixpanelInstance {
                     if let completion = completion {
                         DispatchQueue.main.async(execute: completion)
                     }
+                    return
+                }
+                // track() and identify() below check this on the queue too.
+                if self.hasOptedOutTracking() {
                     return
                 }
                 self.readWriteLock.write {
@@ -2363,6 +2357,15 @@ extension MixpanelInstance {
        kept, and are sent if the user opts in again. If the current user is identified, a `$delete`
        for their Mixpanel People profile is then sent right away. If it cannot be sent, it stays
        queued and later flushes send it.
+
+       To send what is queued first, opt out once a flush has completed:
+
+       ```swift
+       mixpanel.flush { mixpanel.optOutTracking() }
+       ```
+
+       The user stays opted in until that flush completes. On a slow network, events are still
+       tracked in the meantime, and if the app is killed first, the opt-out isn't saved.
        */
     public func optOutTracking() {
         optOutTracking(deleteProfile: true)
